@@ -42,8 +42,22 @@ shell/DisplayUserService  (Shizuku, uid 2000)
 - Android Auto 개발자 설정에서 **알 수 없는 출처** 켜기(AA 설정 → 버전을 10번 탭 → 우측 상단 메뉴 → 개발자 설정)
 
 ## 빌드
-Android Studio(JDK 17~21)에서 이 폴더를 열고 Run을 누르면 됩니다. Gradle wrapper jar가 없으면 Android Studio가 자동으로 만듭니다.
-(시스템 기본 JDK가 26이면 Gradle 8.9가 실행되지 않으니, Android Studio에 내장된 JBR을 쓰세요.)
+Android Studio에서 이 폴더를 열거나, 커맨드라인에서 빌드합니다(JDK 17~21 필요, Gradle 8.9는 JDK 26에서 실행되지 않음).
+
+```powershell
+$env:JAVA_HOME = 'E:\Android\jdk-21.0.13.1+2'
+.\gradlew.bat assembleDebug
+```
+`local.properties`에 `sdk.dir`이 필요합니다(git에는 포함하지 않음).
+
+## 헤드유닛 에뮬레이터(DHU)로 테스트
+[tools/run-dhu.ps1](tools/run-dhu.ps1)은 APK를 설치하고, adb 포워딩을 건 다음, 800x480 터치 DHU([tools/dhu-800x480.ini](tools/dhu-800x480.ini))를 띄웁니다.
+
+폰 준비(최초 1회): USB 디버깅 허용 → Android Auto 설정에서 버전을 10번 탭해 개발자 설정 켜기 → "알 수 없는 출처" 켜기 → 메뉴(⋮)에서 **헤드 유닛 서버 시작**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\run-dhu.ps1 -Build -Install
+```
 
 ## 사용
 1. Shizuku를 실행하고 AutoDisplay를 엽니다 → **[권한]** → 허용
