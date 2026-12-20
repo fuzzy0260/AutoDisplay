@@ -38,6 +38,8 @@ class DisplayServiceClient(val binder: IBinder) {
 
     fun displayId(): Int = call(Proto.DISPLAY_ID, {}) { it.readInt() }
 
+    fun taskCount(): Int = call(Proto.TASK_COUNT, {}) { it.readInt() }
+
     /** oneway: 같은 binder 로의 oneway 호출은 순서가 보장된다 */
     fun injectMotion(action: Int, downTime: Long, eventTime: Long, ids: IntArray, coords: FloatArray) =
         post(Proto.INJECT_MOTION) {

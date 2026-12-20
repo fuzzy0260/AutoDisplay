@@ -1,15 +1,17 @@
 package dev.autodisplay.car
 
+import android.content.SharedPreferences
 import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.KeyEvent
+import android.view.Surface
 import androidx.car.app.AppManager
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
 import androidx.car.app.Screen
-import androidx.car.app.ScreenManager
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
 import androidx.car.app.model.Action
@@ -23,74 +25,77 @@ import androidx.lifecycle.LifecycleOwner
 import dev.autodisplay.R
 import dev.autodisplay.core.DisplaySession
 import dev.autodisplay.core.Prefs
+import java.util.concurrent.Executors
 
 /**
- * AA 화면. Surface 를 [DisplaySession] 에 출력으로 붙이고, 제스처를 터치로 바꿔 넘긴다.
+ * AA 화면 하나로 두 가지를 보여 준다.
  *
- * - 가상 디스플레이는 stable area 가 아니라 Surface 전체 크기로 만든다.
- * - 조작 버튼은 두지 않는다 (중지·앱 변경은 폰 앱에서). NavigationTemplate 이 액션을 최소 1개
- *   요구하므로 투명한 자리채움 액션 하나만 넣는다.
- * - 이 Screen 이 사라져도(다른 AA 앱으로 전환 등) 출력만 떨어지고 디스플레이는 유지된다.
- * - 폰에서 중지하면 앱 선택 화면으로 돌아간다.
+ * - 실행 중이 아닐 때: 즐겨찾기 5칸 + 최근 실행 5칸 그리드를 직접 그린다. 칸을 탭하면 그 앱을 실행.
+ * - 실행 중일 때: Surface 를 [DisplaySession] 출력으로 붙이고, 제스처를 터치로 바꿔 넘긴다.
+ *   가상 디스플레이는 Surface 전체 크기로 만든다.
  *
- * @param launch true 면 Surface 가 생기는 대로 [Prefs.component] 앱을 (다시) 실행한다.
+ * NavigationTemplate 은 버튼이 최소 1개 있어야 해서 '뒤로' 하나만 둔다. 뒤로로 앱이 끝나
+ * 디스플레이가 비면 [DisplaySession] 이 알아서 중지하고, 여기서 다시 그리드로 돌아온다.
+ * 중지·설정 등 나머지 조작은 폰 앱에서 한다.
  */
-class DisplayScreen(carContext: CarContext, private val launch: Boolean) : Screen(carContext), SurfaceCallback {
+class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallback {
     private val prefs = Prefs(carContext)
     private val main = Handler(Looper.getMainLooper())
+    private val launcher = LauncherRenderer()
+    private val painter = Executors.newSingleThreadExecutor { Thread(it, "launcher-paint") }
+
+    private var surface: Surface? = null
     private var surfaceWidth = 0
     private var surfaceHeight = 0
-    private var launched = false
-    private val autoStart = Runnable { ensureStarted() }
+    private var cells: List<LauncherPainter.Cell> = emptyList()
+    private var paintGen = 0
+    /** 그리드에서 앱을 눌러 시작하는 중 (아직 isRunning 이 아님) */
+    private var starting = false
     private val stuckCheck = Runnable { checkStuckSurface() }
 
-    private val runningListener: (Boolean) -> Unit = { running ->
-        if (!running) backToPicker()
+    private val runningListener: (Boolean) -> Unit = { applyMode() }
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "favorites" || key == "recent") repaintLauncher()
     }
 
     init {
         carContext.getCarService(AppManager::class.java).setSurfaceCallback(this)
         DisplaySession.addRunningListener(runningListener)
+        prefs.addListener(prefsListener)
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
-                main.removeCallbacks(autoStart)
                 main.removeCallbacks(stuckCheck)
                 DisplaySession.removeRunningListener(runningListener)
+                prefs.removeListener(prefsListener)
                 DisplaySession.detachOutput(this@DisplayScreen)
+                launcher.release()
+                painter.shutdown()
             }
         })
     }
 
     override fun onGetTemplate(): Template {
-        val blank = Action.Builder()
-            .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_blank)).build())
-            .setOnClickListener { }
+        val back = Action.Builder()
+            .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_back)).build())
+            .setOnClickListener { if (DisplaySession.isRunning) DisplaySession.touch.key(KeyEvent.KEYCODE_BACK) }
             .build()
         // 맵 제스처(onScroll/onScale)를 받으려면 PAN 액션이 있어야 한다
         val mapActions = ActionStrip.Builder().addAction(Action.PAN).build()
         return NavigationTemplate.Builder()
-            .setActionStrip(ActionStrip.Builder().addAction(blank).build())
+            .setActionStrip(ActionStrip.Builder().addAction(back).build())
             .setMapActionStrip(mapActions)
-            .setPanModeListener { Log.d(TAG, "pan mode = $it") }
             .build()
     }
 
     // ---------------------------------------------------------------- surface
 
     override fun onSurfaceAvailable(container: SurfaceContainer) {
-        val surface = container.surface ?: return
+        val s = container.surface ?: return
+        surface = s
         surfaceWidth = container.width
         surfaceHeight = container.height
         Log.i(TAG, "surface ${container.width}x${container.height} dpi=${container.dpi}")
-        // content = null: Surface 전체에 그린다
-        DisplaySession.attachOutput(this, DisplaySession.PRIORITY_CAR, surface, surfaceWidth, surfaceHeight, null)
-        if (prefs.autoFit && DisplaySession.isRunning) {
-            DisplaySession.requestResize(surfaceWidth, surfaceHeight)
-        }
-        main.removeCallbacks(autoStart)
-        main.post(autoStart)
-        main.removeCallbacks(stuckCheck)
-        main.postDelayed(stuckCheck, STUCK_CHECK_MS)
+        applyMode()
     }
 
     override fun onStableAreaChanged(stableArea: Rect) {
@@ -104,27 +109,70 @@ class DisplayScreen(carContext: CarContext, private val launch: Boolean) : Scree
     override fun onSurfaceDestroyed(container: SurfaceContainer) {
         Log.i(TAG, "surface destroyed (display stays alive)")
         main.removeCallbacks(stuckCheck)
+        surface = null
+        launcher.detach()
         DisplaySession.detachOutput(this)
+    }
+
+    /** 실행 상태에 맞춰 Surface 를 런처 또는 가상 디스플레이 중계기에 준다 */
+    private fun applyMode() {
+        val s = surface ?: return
+        if (DisplaySession.isRunning || starting) {
+            launcher.detach()
+            DisplaySession.attachOutput(this, DisplaySession.PRIORITY_CAR, s, surfaceWidth, surfaceHeight, null)
+            if (prefs.autoFit && DisplaySession.isRunning) DisplaySession.requestResize(surfaceWidth, surfaceHeight)
+            main.removeCallbacks(stuckCheck)
+            main.postDelayed(stuckCheck, STUCK_CHECK_MS)
+        } else {
+            DisplaySession.detachOutput(this)
+            launcher.attach(s, surfaceWidth, surfaceHeight)
+            repaintLauncher()
+        }
+    }
+
+    private fun repaintLauncher() {
+        val w = surfaceWidth
+        val h = surfaceHeight
+        if (w <= 0 || h <= 0) return
+        val favorites = prefs.favorites.take(LauncherPainter.COLUMNS)
+        val recents = prefs.recent.filter { it !in favorites }.take(LauncherPainter.COLUMNS)
+        val gen = ++paintGen
+        painter.execute {
+            val r = runCatching { LauncherPainter.paint(carContext, w, h, favorites, recents) }
+                .onFailure { Log.e(TAG, "launcher paint failed", it) }.getOrNull() ?: return@execute
+            main.post {
+                if (gen != paintGen || DisplaySession.isRunning || starting) return@post
+                cells = r.cells
+                launcher.show(r.bitmap)
+            }
+        }
     }
 
     // ---------------------------------------------------------------- gestures
 
     override fun onClick(x: Float, y: Float) {
         Log.d(TAG, "click $x,$y")
-        DisplaySession.map(this, x, y)?.let { DisplaySession.touch.click(it.x, it.y) }
+        if (DisplaySession.isRunning) {
+            DisplaySession.map(this, x, y)?.let { DisplaySession.touch.click(it.x, it.y) }
+        } else if (!starting) {
+            cells.firstOrNull { it.rect.contains(x, y) }?.let { launch(it.component) }
+        }
     }
 
     override fun onScroll(distanceX: Float, distanceY: Float) {
+        if (!DisplaySession.isRunning) return
         val s = DisplaySession.outputToDisplayScale()
         DisplaySession.touch.scroll(distanceX * s, distanceY * s)
     }
 
     override fun onFling(velocityX: Float, velocityY: Float) {
+        if (!DisplaySession.isRunning) return
         val s = DisplaySession.outputToDisplayScale()
         DisplaySession.touch.fling(velocityX * s, velocityY * s)
     }
 
     override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
+        if (!DisplaySession.isRunning) return
         // 키/로터리 입력이면 focus 가 -1 로 온다
         val p = if (focusX < 0 || focusY < 0) {
             PointF(DisplaySession.width / 2f, DisplaySession.height / 2f)
@@ -134,30 +182,25 @@ class DisplayScreen(carContext: CarContext, private val launch: Boolean) : Scree
         DisplaySession.touch.scale(p.x, p.y, scaleFactor)
     }
 
-    // ---------------------------------------------------------------- start / stop
+    // ---------------------------------------------------------------- launch
 
-    private fun ensureStarted() {
-        val force = launch && !launched
-        if (DisplaySession.isRunning && !force) return
-        if (prefs.component.isEmpty()) {
-            backToPicker()
-            return
-        }
-        launched = true
+    private fun launch(component: String) {
+        Log.i(TAG, "launch from grid: $component")
+        prefs.component = component
+        starting = true
+        applyMode() // 런처를 떼고 중계기 출력으로 붙여 둔다
         val cfg = if (prefs.autoFit && surfaceWidth > 0 && surfaceHeight > 0) {
             prefs.config(surfaceWidth, surfaceHeight)
         } else {
             prefs.config()
         }
         DisplaySession.start(carContext, cfg) { err ->
-            if (err != null) toast("실행 실패: ${err.message}")
+            starting = false
+            if (err != null) {
+                toast("실행 실패: ${err.message}")
+                applyMode()
+            }
         }
-    }
-
-    private fun backToPicker() {
-        val sm = carContext.getCarService(ScreenManager::class.java)
-        if (sm.top !== this) return
-        if (sm.stackSize > 1) sm.pop() else sm.push(AppPickerScreen(carContext))
     }
 
     /**
@@ -165,10 +208,6 @@ class DisplayScreen(carContext: CarContext, private val launch: Boolean) : Scree
      * 호스트가 같은 Surface 를 계속 주므로 여기서는 고칠 수 없고, 다른 AA 앱에 갔다 오면 새로 받는다.
      */
     private fun checkStuckSurface() {
-        if (!DisplaySession.isRunning) {
-            main.postDelayed(stuckCheck, STUCK_CHECK_MS)
-            return
-        }
         if (DisplaySession.isOutputStuck(this)) {
             toast("AA 화면에 연결하지 못했습니다. 다른 앱에 갔다가 돌아와 주세요")
         }

@@ -102,6 +102,7 @@ object DisplaySession {
                 client.launchApp(cfg.component, cfg.forceStop)
                 component = cfg.component
                 Prefs(app).addRecent(cfg.component)
+                watchTasks(app)
                 notifyRunning()
                 status("실행 중 · 디스플레이 #$displayId ${width}x$height · ${cfg.component.substringBefore('/')}")
             }.exceptionOrNull()
@@ -117,6 +118,7 @@ object DisplaySession {
     fun stop(context: Context) {
         val app = context.applicationContext
         worker.execute {
+            watchGen++
             runCatching { Privileged.client?.releaseDisplay() }
             relay?.release()
             relay = null
@@ -127,6 +129,52 @@ object DisplaySession {
             app.stopService(Intent(app, DisplayHostService::class.java))
         }
     }
+
+    // ---------------------------------------------------------------- app exit watch
+
+    // worker 스레드에서만 만진다
+    private var watchGen = 0
+    private var seenTask = false
+    private var emptyPolls = 0
+
+    /** 띄운 앱이 뒤로 등으로 끝나 디스플레이가 비면 자동으로 중지한다 */
+    private fun watchTasks(app: Context) {
+        val gen = ++watchGen
+        seenTask = false
+        emptyPolls = 0
+        scheduleWatch(app, gen)
+    }
+
+    private fun scheduleWatch(app: Context, gen: Int) {
+        main.postDelayed({ worker.execute { pollTasks(app, gen) } }, WATCH_MS)
+    }
+
+    private fun pollTasks(app: Context, gen: Int) {
+        if (gen != watchGen || !isRunning) return
+        val n = runCatching { Privileged.client?.taskCount() ?: -1 }.getOrDefault(-1)
+        if (n < 0) {
+            scheduleWatch(app, gen) // 서비스 재연결 중일 수 있다
+            return
+        }
+        if (n > 0) {
+            seenTask = true
+            emptyPolls = 0
+        } else {
+            emptyPolls++
+            // 한 번 떴다가 사라지면 금방, 아예 안 뜨면(실행 실패, 메인 화면에 떠 버림) 넉넉히 기다린다
+            val limit = if (seenTask) EXIT_POLLS else NEVER_SHOWN_POLLS
+            if (emptyPolls >= limit) {
+                Log.i(TAG, "display is empty (seen=$seenTask), stopping")
+                stop(app)
+                return
+            }
+        }
+        scheduleWatch(app, gen)
+    }
+
+    private const val WATCH_MS = 700L
+    private const val EXIT_POLLS = 2
+    private const val NEVER_SHOWN_POLLS = 20
 
     // ---------------------------------------------------------------- resize
 

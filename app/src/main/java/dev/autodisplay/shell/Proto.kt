@@ -15,9 +15,10 @@ object Proto {
     const val INJECT_MOTION = 6  // oneway (action, downTime, eventTime, ids[], coords[])
     const val INJECT_KEY = 7     // oneway (keyCode)
     const val DISPLAY_ID = 8     // () -> displayId
+    const val TASK_COUNT = 9     // () -> 디스플레이 위 루트 태스크 수 (-1: 알 수 없음)
 
     const val FIRST = CREATE
-    const val LAST = DISPLAY_ID
+    const val LAST = TASK_COUNT
 
     /** Shizuku 서버가 UserService 를 끝낼 때 보내는 트랜잭션 코드 */
     const val SHIZUKU_DESTROY = 16777114

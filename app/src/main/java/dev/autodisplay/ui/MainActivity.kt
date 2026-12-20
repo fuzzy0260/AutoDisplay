@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
@@ -38,6 +40,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var autoFit: CheckBox
     private lateinit var forceStop: CheckBox
     private lateinit var preview: SurfaceView
+    private lateinit var favText: TextView
+    private lateinit var btnFav: Button
 
     private var apps: List<Pair<String, String>> = emptyList() // label, component
 
@@ -55,8 +59,19 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         autoFit = findViewById(R.id.checkAutoFit)
         forceStop = findViewById(R.id.checkForceStop)
         preview = findViewById(R.id.preview)
+        favText = findViewById(R.id.favText)
+        btnFav = findViewById(R.id.btnFav)
 
         loadApps()
+        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = refreshFavorites()
+            override fun onNothingSelected(parent: AdapterView<*>?) = refreshFavorites()
+        }
+        btnFav.setOnClickListener {
+            val sel = apps.getOrNull(spinner.selectedItemPosition) ?: return@setOnClickListener
+            if (prefs.toggleFavorite(sel.second) == null) toast("즐겨찾기는 ${Prefs.MAX_FAVORITES}개까지입니다. 먼저 하나를 빼 주세요")
+            refreshFavorites()
+        }
         editW.setText(prefs.width.toString())
         editH.setText(prefs.height.toString())
         editDpi.setText(prefs.dpi.toString())
@@ -114,12 +129,22 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         DisplaySession.statusListener = { refresh() }
         Privileged.bind()
         refresh()
+        refreshFavorites()
     }
 
     override fun onPause() {
         super.onPause()
         Privileged.listener = null
         DisplaySession.statusListener = null
+    }
+
+    /** 즐겨찾기 목록 줄과 버튼 문구 (AA 첫 화면 윗줄에 이 순서로 나온다) */
+    private fun refreshFavorites() {
+        val favs = prefs.favorites
+        val names = favs.map { c -> apps.firstOrNull { it.second == c }?.first ?: c.substringBefore('/') }
+        favText.text = "즐겨찾기 ${favs.size}/${Prefs.MAX_FAVORITES}: " + names.joinToString(", ").ifEmpty { "없음" }
+        val sel = apps.getOrNull(spinner.selectedItemPosition)
+        btnFav.text = if (sel != null && sel.second in favs) "★ 빼기" else "☆ 추가"
     }
 
     private fun refresh() {

@@ -102,6 +102,11 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
                     reply?.writeNoException()
                     reply?.writeInt(displayId())
                 }
+                Proto.TASK_COUNT -> {
+                    val n = taskCount()
+                    reply?.writeNoException()
+                    reply?.writeInt(n)
+                }
             }
         } catch (t: Throwable) {
             Log.e(TAG, "transaction $code failed", t)
@@ -198,6 +203,32 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
         Log.i(TAG, "am start -> $out")
         if (out.contains("Error", ignoreCase = true) || out.contains("Exception")) error(out.trim())
         return out.trim()
+    }
+
+    // ---------------------------------------------------------------- tasks
+
+    /** 앱이 뒤로 등으로 끝났는지 보려고, 디스플레이 위에 남은 루트 태스크 수를 센다 */
+    private fun taskCount(): Int {
+        val id = displayId()
+        if (id < 0) return 0
+        if (useReflection) {
+            try {
+                return (rootTasksOnDisplay.invoke(atm, id) as? List<*>)?.size ?: 0
+            } catch (t: Throwable) {
+                Log.w(TAG, "getAllRootTaskInfosOnDisplay unavailable, using cmd", t)
+                useReflection = false
+            }
+        }
+        val out = runCatching { exec("/system/bin/cmd", "activity", "stack", "list") }.getOrNull() ?: return -1
+        return Regex("""^RootTask id=\d+ .*\bdisplayId=$id\b""", RegexOption.MULTILINE).findAll(out).count()
+    }
+
+    private var useReflection = true
+    private val atm: Any by lazy {
+        Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)!!
+    }
+    private val rootTasksOnDisplay: Method by lazy {
+        atm.javaClass.getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
     }
 
     private fun exec(vararg cmd: String): String {

@@ -1,6 +1,7 @@
 package dev.autodisplay.core
 
 import android.content.Context
+import android.content.SharedPreferences
 
 class Prefs(context: Context) {
     private val p = context.applicationContext.getSharedPreferences("autodisplay", Context.MODE_PRIVATE)
@@ -40,6 +41,31 @@ class Prefs(context: Context) {
         p.edit().putString("recent", list.joinToString("\n")).apply()
     }
 
+    /** AA 첫 화면 윗줄에 보여 줄 즐겨찾기 (최대 [MAX_FAVORITES]개, 넣은 순서) */
+    var favorites: List<String>
+        get() = p.getString("favorites", "").orEmpty().split('\n').filter { it.isNotEmpty() }
+        set(v) = p.edit().putString("favorites", v.take(MAX_FAVORITES).joinToString("\n")).apply()
+
+    /** 즐겨찾기 넣기/빼기. 결과 상태를 돌려주고, 꽉 차서 못 넣으면 null */
+    fun toggleFavorite(component: String): Boolean? {
+        val list = favorites
+        return when {
+            component in list -> { favorites = list - component; false }
+            list.size >= MAX_FAVORITES -> null
+            else -> { favorites = list + component; true }
+        }
+    }
+
+    fun addListener(l: SharedPreferences.OnSharedPreferenceChangeListener) =
+        p.registerOnSharedPreferenceChangeListener(l)
+
+    fun removeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) =
+        p.unregisterOnSharedPreferenceChangeListener(l)
+
     fun config(w: Int = width, h: Int = height) =
         DisplaySession.Config(component, w, h, dpi, forceStop)
+
+    companion object {
+        const val MAX_FAVORITES = 5
+    }
 }
