@@ -1,0 +1,208 @@
+package dev.autodisplay.core
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.PointF
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.Surface
+import dev.autodisplay.DisplayHostService
+import java.util.concurrent.Executors
+
+/**
+ * 가상 디스플레이 한 개의 수명을 관리하는 프로세스 싱글턴.
+ *
+ * AA Screen/Session 이나 Activity 가 아니라 여기(포그라운드 서비스가 붙들고 있는 프로세스)에
+ * 상태를 둬서, AA 에서 다른 앱으로 갔다 와도 디스플레이와 그 위의 앱이 그대로 살아 있게 한다.
+ *
+ * 출력(폰 미리보기, AA Surface)은 여러 개 붙을 수 있고, priority 가 가장 높은(같으면 나중에 붙은) 것 하나에만 그린다.
+ */
+object DisplaySession {
+    private const val TAG = "AutoDisplay.Session"
+
+    const val PRIORITY_PREVIEW = 0
+    const val PRIORITY_CAR = 10
+
+    data class Config(
+        val component: String,
+        val width: Int,
+        val height: Int,
+        val dpi: Int,
+        val forceStop: Boolean,
+    )
+
+    private class Output(
+        val token: Any,
+        val priority: Int,
+        var surface: Surface,
+        var width: Int,
+        var height: Int,
+        var content: Rect?,
+    )
+
+    private val worker = Executors.newSingleThreadExecutor { Thread(it, "display-session") }
+    private val main = Handler(Looper.getMainLooper())
+    private val outputs = ArrayList<Output>()
+
+    @Volatile private var relay: SurfaceRelay? = null
+
+    @Volatile var displayId = -1; private set
+    @Volatile var width = 0; private set
+    @Volatile var height = 0; private set
+    @Volatile var dpi = 160; private set
+    @Volatile var component: String? = null; private set
+
+    val isRunning: Boolean get() = displayId >= 0
+
+    val touch = TouchInjector(this)
+
+    /** 상태 문구 (메인 스레드에서 호출) */
+    var statusListener: ((String) -> Unit)? = null
+    @Volatile var lastStatus: String = "대기 중"; private set
+
+    // ---------------------------------------------------------------- lifecycle
+
+    /** 디스플레이가 없으면 만들고, 지정한 앱을 실행한다. 이미 있으면 앱만 (다시) 실행. */
+    fun start(context: Context, cfg: Config, done: ((Throwable?) -> Unit)? = null) {
+        val app = context.applicationContext
+        worker.execute {
+            val err = runCatching {
+                require(cfg.component.isNotEmpty()) { "실행할 앱이 선택되지 않았습니다" }
+                val client = Privileged.awaitClient(8000)
+                    ?: error("Shizuku 서비스에 연결하지 못했습니다 (Shizuku 실행/권한 확인)")
+
+                if (!isRunning) {
+                    status("디스플레이 생성 중 ${cfg.width}x${cfg.height}@${cfg.dpi}")
+                    val r = SurfaceRelay()
+                    try {
+                        val input = r.start(cfg.width, cfg.height)
+                        displayId = client.createDisplay(input, cfg.width, cfg.height, cfg.dpi)
+                    } catch (t: Throwable) {
+                        r.release()
+                        throw t
+                    }
+                    relay = r
+                    width = cfg.width; height = cfg.height; dpi = cfg.dpi
+                    applyActive()
+                    startHostService(app)
+                }
+
+                status("앱 실행 중: ${cfg.component}")
+                client.launchApp(cfg.component, cfg.forceStop)
+                component = cfg.component
+                status("실행 중 · 디스플레이 #$displayId ${width}x$height · ${cfg.component.substringBefore('/')}")
+            }.exceptionOrNull()
+
+            if (err != null) {
+                Log.e(TAG, "start failed", err)
+                status("오류: ${err.message}")
+            }
+            main.post { done?.invoke(err) }
+        }
+    }
+
+    fun stop(context: Context) {
+        val app = context.applicationContext
+        worker.execute {
+            runCatching { Privileged.client?.releaseDisplay() }
+            relay?.release()
+            relay = null
+            displayId = -1
+            component = null
+            status("중지됨")
+            app.stopService(Intent(app, DisplayHostService::class.java))
+        }
+    }
+
+    // ---------------------------------------------------------------- resize
+
+    private var pendingW = 0
+    private var pendingH = 0
+    private val resizeTask = Runnable {
+        val w = pendingW
+        val h = pendingH
+        worker.execute { doResize(w, h) }
+    }
+
+    /** 잦은 리사이즈는 앱 재생성을 부르므로 디바운스 */
+    fun requestResize(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        main.post {
+            pendingW = w; pendingH = h
+            main.removeCallbacks(resizeTask)
+            main.postDelayed(resizeTask, 400)
+        }
+    }
+
+    private fun doResize(w: Int, h: Int) {
+        if (!isRunning || (w == width && h == height)) return
+        runCatching {
+            relay?.setSourceSize(w, h)
+            Privileged.client?.resizeDisplay(w, h, dpi)
+            width = w; height = h
+            status("리사이즈 ${w}x$h · 디스플레이 #$displayId")
+        }.onFailure { Log.e(TAG, "resize failed", it) }
+    }
+
+    // ---------------------------------------------------------------- outputs
+
+    fun attachOutput(token: Any, priority: Int, surface: Surface, w: Int, h: Int, content: Rect? = null) {
+        synchronized(outputs) {
+            outputs.removeAll { it.token === token }
+            outputs.add(Output(token, priority, surface, w, h, content?.let { Rect(it) }))
+        }
+        applyActive()
+    }
+
+    fun setContentRect(token: Any, content: Rect?) {
+        synchronized(outputs) {
+            outputs.firstOrNull { it.token === token }?.content = content?.let { Rect(it) }
+        }
+        applyActive()
+    }
+
+    /** onSurfaceDestroyed 안에서 동기로 호출해야 한다 (리턴 후엔 Surface 가 무효) */
+    fun detachOutput(token: Any) {
+        synchronized(outputs) { outputs.removeAll { it.token === token } }
+        applyActive()
+    }
+
+    fun isActiveOutput(token: Any): Boolean = activeOutput()?.token === token
+
+    /** 출력 좌표 -> 디스플레이 좌표. token 이 현재 그려지는 출력이 아니면 null */
+    fun map(token: Any, x: Float, y: Float): PointF? =
+        if (isActiveOutput(token)) relay?.mapToSource(x, y) else null
+
+    fun outputToDisplayScale(): Float = relay?.outputToSourceScale() ?: 1f
+
+    private fun activeOutput(): Output? = synchronized(outputs) {
+        var best: Output? = null
+        for (o in outputs) if (best == null || o.priority >= best.priority) best = o
+        best
+    }
+
+    private fun applyActive() {
+        val r = relay ?: return
+        val o = activeOutput()
+        runCatching {
+            if (o == null) r.setOutput(null, 0, 0, null)
+            else r.setOutput(o.surface, o.width, o.height, o.content)
+        }.onFailure { Log.w(TAG, "setOutput failed", it) }
+    }
+
+    // ---------------------------------------------------------------- misc
+
+    private fun startHostService(app: Context) {
+        // AA 에서만 켜진 경우 백그라운드 FGS 시작 제한에 걸릴 수 있음. 실패해도 동작은 계속.
+        runCatching { app.startForegroundService(Intent(app, DisplayHostService::class.java)) }
+            .onFailure { Log.w(TAG, "foreground service start failed", it) }
+    }
+
+    private fun status(s: String) {
+        Log.i(TAG, s)
+        lastStatus = s
+        main.post { statusListener?.invoke(s) }
+    }
+}

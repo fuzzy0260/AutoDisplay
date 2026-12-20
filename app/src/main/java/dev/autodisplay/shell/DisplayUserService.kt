@@ -1,0 +1,302 @@
+package dev.autodisplay.shell
+
+import android.content.AttributionSource
+import android.content.Context
+import android.content.ContextWrapper
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.os.Binder
+import android.os.Build
+import android.os.Parcel
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
+import android.view.InputEvent
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import org.lsposed.hiddenapibypass.HiddenApiBypass
+import java.lang.reflect.Method
+import java.util.concurrent.TimeUnit
+import kotlin.system.exitProcess
+
+/**
+ * Shizuku UserService 로 실행되는 특권 프로세스 (adb 로 켠 Shizuku 면 uid 2000 = shell).
+ *
+ * 하는 일
+ *  1. public + trusted VirtualDisplay 생성 (일반 앱 권한으로는 다른 앱을 띄울 수 없음)
+ *  2. `am start --display N` 으로 지정한 앱을 그 디스플레이에 실행
+ *  3. displayId 를 지정한 MotionEvent / KeyEvent 주입
+ *
+ * 이 클래스는 앱 프로세스가 아니라 Shizuku 가 띄운 app_process 안에서 돈다.
+ * Application.onCreate 도 실행되지 않으니 앱 쪽 싱글턴을 쓰면 안 된다.
+ */
+class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
+
+    /** Shizuku API 13 미만 호환용 */
+    constructor() : this(null)
+
+    private val baseContext: Context
+    private val shellContext: Context
+
+    private var display: VirtualDisplay? = null
+    private var dpi = 160
+
+    init {
+        HiddenApiBypass.addHiddenApiExemptions("L")
+        baseContext = context ?: systemContext()
+        shellContext = ShellContext(baseContext)
+        Log.i(TAG, "started uid=${Process.myUid()} pkg=${shellContext.packageName}")
+    }
+
+    override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+        if (code == Proto.SHIZUKU_DESTROY) {
+            releaseDisplay()
+            exitProcess(0)
+        }
+        if (code < Proto.FIRST || code > Proto.LAST) {
+            return super.onTransact(code, data, reply, flags)
+        }
+        data.enforceInterface(Proto.DESCRIPTOR)
+        try {
+            when (code) {
+                Proto.CREATE -> {
+                    val surface = readSurface(data)
+                    val id = createDisplay(surface, data.readInt(), data.readInt(), data.readInt())
+                    reply?.writeNoException()
+                    reply?.writeInt(id)
+                }
+                Proto.RESIZE -> {
+                    val w = data.readInt(); val h = data.readInt(); val d = data.readInt()
+                    val vd = display ?: error("디스플레이가 없습니다")
+                    dpi = d
+                    vd.resize(w, h, d)
+                    reply?.writeNoException()
+                }
+                Proto.SET_SURFACE -> {
+                    display?.surface = readSurface(data)
+                    reply?.writeNoException()
+                }
+                Proto.RELEASE -> {
+                    releaseDisplay()
+                    reply?.writeNoException()
+                }
+                Proto.LAUNCH -> {
+                    val out = launch(data.readString().orEmpty(), data.readInt() != 0)
+                    reply?.writeNoException()
+                    reply?.writeString(out)
+                }
+                Proto.INJECT_MOTION -> injectMotion(
+                    action = data.readInt(),
+                    downTime = data.readLong(),
+                    eventTime = data.readLong(),
+                    ids = data.createIntArray() ?: IntArray(0),
+                    coords = data.createFloatArray() ?: FloatArray(0),
+                )
+                Proto.INJECT_KEY -> injectKey(data.readInt())
+                Proto.DISPLAY_ID -> {
+                    reply?.writeNoException()
+                    reply?.writeInt(displayId())
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "transaction $code failed", t)
+            reply?.writeException(t as? SecurityException ?: IllegalStateException(t.message ?: t.toString()))
+        }
+        return true
+    }
+
+    // ---------------------------------------------------------------- display
+
+    private fun createDisplay(surface: Surface?, w: Int, h: Int, d: Int): Int {
+        require(surface != null && surface.isValid) { "유효하지 않은 Surface" }
+        require(w > 0 && h > 0 && d > 0) { "잘못된 크기 ${w}x$h@$d" }
+        releaseDisplay()
+
+        // DisplayManager(Context) 는 hidden 생성자. 패키지명을 shell 로 맞춘 컨텍스트로 만들어야
+        // DisplayManagerService 의 패키지명/uid 검증을 통과한다.
+        val ctor = DisplayManager::class.java.getDeclaredConstructor(Context::class.java)
+        ctor.isAccessible = true
+        val dm = ctor.newInstance(shellContext)
+
+        val base = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or
+            FLAG_ROTATES_WITH_CONTENT or FLAG_DESTROY_CONTENT_ON_REMOVAL
+        var full = base or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or
+            FLAG_ALWAYS_UNLOCKED or FLAG_TOUCH_FEEDBACK_DISABLED
+        if (Build.VERSION.SDK_INT >= 34) full = full or FLAG_OWN_FOCUS
+
+        // 기기/버전에 따라 일부 플래그 권한이 없을 수 있어 단계적으로 낮춰서 시도
+        val attempts = listOf(full, base or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP, base or FLAG_TRUSTED, base)
+        var last: Throwable? = null
+        for (flags in attempts) {
+            try {
+                val vd = dm.createVirtualDisplay("AutoDisplay", w, h, d, surface, flags)
+                if (vd != null) {
+                    display = vd
+                    dpi = d
+                    Log.i(TAG, "virtual display #${vd.display.displayId} ${w}x$h@$d flags=0x${flags.toString(16)}")
+                    return vd.display.displayId
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "createVirtualDisplay flags=0x${flags.toString(16)} failed: $t")
+                last = t
+            }
+        }
+        throw IllegalStateException("VirtualDisplay 생성 실패: ${last?.message}", last)
+    }
+
+    private fun releaseDisplay() {
+        display?.let {
+            Log.i(TAG, "release display #${it.display.displayId}")
+            it.release()
+        }
+        display = null
+    }
+
+    private fun displayId(): Int = display?.display?.displayId ?: -1
+
+    // ---------------------------------------------------------------- launch
+
+    private fun launch(component: String, forceStop: Boolean): String {
+        val id = displayId()
+        check(id >= 0) { "디스플레이가 없습니다" }
+        require(component.contains('/')) { "컴포넌트 형식이 아닙니다: $component" }
+        val pkg = component.substringBefore('/')
+
+        // 이미 메인 화면에서 실행 중이면 태스크가 메인 디스플레이로 끌려가므로 필요하면 먼저 종료
+        if (forceStop) exec("/system/bin/am", "force-stop", pkg)
+
+        val out = exec(
+            "/system/bin/am", "start",
+            "--display", id.toString(),
+            "--windowingMode", "1",            // FULLSCREEN
+            "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.LAUNCHER",
+            "-f", "0x10000000",                // FLAG_ACTIVITY_NEW_TASK
+            "-n", component,
+        )
+        Log.i(TAG, "am start -> $out")
+        if (out.contains("Error", ignoreCase = true) || out.contains("Exception")) error(out.trim())
+        return out.trim()
+    }
+
+    private fun exec(vararg cmd: String): String {
+        val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        if (!p.waitFor(10, TimeUnit.SECONDS)) p.destroy()
+        return out
+    }
+
+    // ---------------------------------------------------------------- input
+
+    private fun injectMotion(action: Int, downTime: Long, eventTime: Long, ids: IntArray, coords: FloatArray) {
+        val id = displayId()
+        if (id < 0) return
+        val n = ids.size
+        if (n == 0 || coords.size < n * 2) return
+
+        val props = Array(n) { i ->
+            MotionEvent.PointerProperties().apply {
+                this.id = ids[i]
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+        }
+        val pcs = Array(n) { i ->
+            MotionEvent.PointerCoords().apply {
+                x = coords[i * 2]
+                y = coords[i * 2 + 1]
+                pressure = 1f
+                size = 1f
+            }
+        }
+        val ev = MotionEvent.obtain(
+            downTime, eventTime, action, n, props, pcs,
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
+        try {
+            setDisplayId.invoke(ev, id)
+            inject(ev)
+        } finally {
+            ev.recycle()
+        }
+    }
+
+    private fun injectKey(keyCode: Int) {
+        val id = displayId()
+        if (id < 0) return
+        val now = SystemClock.uptimeMillis()
+        for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            val ev = KeyEvent(
+                now, now, action, keyCode, 0, 0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD,
+            )
+            setDisplayId.invoke(ev, id)
+            inject(ev)
+        }
+    }
+
+    private val setDisplayId: Method by lazy {
+        InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+    }
+
+    /** Android 14+ : InputManagerGlobal, 13 : InputManager.getInstance() */
+    private val inject: (InputEvent) -> Unit by lazy {
+        val mode = 0 // INJECT_INPUT_EVENT_MODE_ASYNC
+        try {
+            val cls = Class.forName("android.hardware.input.InputManagerGlobal")
+            val inst = cls.getMethod("getInstance").invoke(null)
+            val m = cls.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+            val f: (InputEvent) -> Unit = { e -> m.invoke(inst, e, mode) }
+            f
+        } catch (_: ReflectiveOperationException) {
+            val cls = Class.forName("android.hardware.input.InputManager")
+            val inst = cls.getDeclaredMethod("getInstance").invoke(null)
+            val m = cls.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+            val f: (InputEvent) -> Unit = { e -> m.invoke(inst, e, mode) }
+            f
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun readSurface(p: Parcel): Surface? =
+        if (p.readInt() != 0) Surface.CREATOR.createFromParcel(p) else null
+
+    private fun systemContext(): Context {
+        val at = Class.forName("android.app.ActivityThread")
+        val current = at.getMethod("currentActivityThread").invoke(null)
+            ?: at.getMethod("systemMain").invoke(null)
+        return at.getMethod("getSystemContext").invoke(current) as Context
+    }
+
+    /** 호출 uid(shell) 의 패키지명을 내세우는 컨텍스트 */
+    private class ShellContext(base: Context) : ContextWrapper(base) {
+        private val pkg: String = runCatching {
+            base.packageManager.getPackagesForUid(Process.myUid())?.firstOrNull()
+        }.getOrNull() ?: "com.android.shell"
+
+        override fun getPackageName(): String = pkg
+        override fun getOpPackageName(): String = pkg
+        override fun getAttributionSource(): AttributionSource =
+            AttributionSource.Builder(Process.myUid()).setPackageName(pkg).build()
+        override fun getApplicationContext(): Context = this
+    }
+
+    companion object {
+        private const val TAG = "AutoDisplay.Shell"
+
+        // DisplayManager.VIRTUAL_DISPLAY_FLAG_* (일부 hidden)
+        private const val FLAG_PUBLIC = 1 shl 0
+        private const val FLAG_OWN_CONTENT_ONLY = 1 shl 3
+        private const val FLAG_SUPPORTS_TOUCH = 1 shl 6
+        private const val FLAG_ROTATES_WITH_CONTENT = 1 shl 7
+        private const val FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
+        private const val FLAG_TRUSTED = 1 shl 10              // API 33, 다른 앱 실행/입력에 필요
+        private const val FLAG_OWN_DISPLAY_GROUP = 1 shl 11    // API 33, 폰 화면이 꺼져도 이 디스플레이는 켜진 채
+        private const val FLAG_ALWAYS_UNLOCKED = 1 shl 12      // API 33, 잠금화면에 가려지지 않음
+        private const val FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
+        private const val FLAG_OWN_FOCUS = 1 shl 14            // API 34, 메인 화면과 포커스 분리
+    }
+}

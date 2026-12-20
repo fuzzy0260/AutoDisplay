@@ -1,0 +1,166 @@
+package dev.autodisplay.ui
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import dev.autodisplay.R
+import dev.autodisplay.core.DisplaySession
+import dev.autodisplay.core.Prefs
+import dev.autodisplay.core.Privileged
+
+/**
+ * 설정 + 폰에서 바로 확인하는 테스트 화면.
+ * 아래 SurfaceView 가 가상 디스플레이를 보여 주고, 터치는 raw 그대로 넘긴다.
+ * AA 가 연결돼 있으면 AA 출력이 우선이라 미리보기는 비어 있다.
+ */
+class MainActivity : Activity(), SurfaceHolder.Callback {
+
+    private lateinit var prefs: Prefs
+    private lateinit var status: TextView
+    private lateinit var spinner: Spinner
+    private lateinit var editW: EditText
+    private lateinit var editH: EditText
+    private lateinit var editDpi: EditText
+    private lateinit var autoFit: CheckBox
+    private lateinit var forceStop: CheckBox
+    private lateinit var preview: SurfaceView
+
+    private var apps: List<Pair<String, String>> = emptyList() // label, component
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        prefs = Prefs(this)
+
+        status = findViewById(R.id.status)
+        spinner = findViewById(R.id.appSpinner)
+        editW = findViewById(R.id.editWidth)
+        editH = findViewById(R.id.editHeight)
+        editDpi = findViewById(R.id.editDpi)
+        autoFit = findViewById(R.id.checkAutoFit)
+        forceStop = findViewById(R.id.checkForceStop)
+        preview = findViewById(R.id.preview)
+
+        loadApps()
+        editW.setText(prefs.width.toString())
+        editH.setText(prefs.height.toString())
+        editDpi.setText(prefs.dpi.toString())
+        autoFit.isChecked = prefs.autoFit
+        forceStop.isChecked = prefs.forceStop
+
+        findViewById<Button>(R.id.btnPerm).setOnClickListener {
+            if (!Privileged.shizukuRunning()) toast("Shizuku 앱을 먼저 실행(시작)하세요")
+            else if (Privileged.hasPermission()) { Privileged.bind(); toast("이미 권한이 있습니다") }
+            else Privileged.requestPermission()
+        }
+        findViewById<Button>(R.id.btnStart).setOnClickListener {
+            if (!save()) return@setOnClickListener
+            DisplaySession.start(this, prefs.config()) { err ->
+                if (err != null) toast(err.message ?: err.toString())
+            }
+        }
+        findViewById<Button>(R.id.btnStop).setOnClickListener { DisplaySession.stop(this) }
+        findViewById<Button>(R.id.btnBack).setOnClickListener { DisplaySession.touch.key(KeyEvent.KEYCODE_BACK) }
+
+        preview.holder.addCallback(this)
+        preview.setOnTouchListener { _, ev ->
+            DisplaySession.touch.forwardRaw(ev) { x, y -> DisplaySession.map(this, x, y) }
+            true
+        }
+
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Privileged.listener = { refresh() }
+        DisplaySession.statusListener = { refresh() }
+        Privileged.bind()
+        refresh()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Privileged.listener = null
+        DisplaySession.statusListener = null
+    }
+
+    private fun refresh() {
+        val shizuku = when {
+            !Privileged.shizukuRunning() -> "Shizuku: 실행 안 됨"
+            !Privileged.hasPermission() -> "Shizuku: 권한 없음 → [권한]"
+            Privileged.client == null -> "Shizuku: 서비스 연결 중…"
+            else -> "Shizuku: 연결됨"
+        }
+        val out = if (DisplaySession.isRunning && !DisplaySession.isActiveOutput(this)) "\n(다른 출력(AA)에 표시 중)" else ""
+        status.text = "$shizuku\n${DisplaySession.lastStatus}$out"
+    }
+
+    private fun loadApps() {
+        val pm = packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        apps = pm.queryIntentActivities(intent, 0)
+            .filter { it.activityInfo.packageName != packageName }
+            .map {
+                it.loadLabel(pm).toString() to
+                    ComponentName(it.activityInfo.packageName, it.activityInfo.name).flattenToString()
+            }
+            .sortedBy { it.first.lowercase() }
+        spinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            apps.map { "${it.first}  (${it.second.substringBefore('/')})" },
+        )
+        val idx = apps.indexOfFirst { it.second == prefs.component }
+        if (idx >= 0) spinner.setSelection(idx)
+    }
+
+    private fun save(): Boolean {
+        val w = editW.text.toString().toIntOrNull()
+        val h = editH.text.toString().toIntOrNull()
+        val d = editDpi.text.toString().toIntOrNull()
+        if (w == null || h == null || d == null || w < 100 || h < 100 || d < 60) {
+            toast("크기/dpi 값을 확인하세요")
+            return false
+        }
+        val sel = apps.getOrNull(spinner.selectedItemPosition)
+        if (sel == null) { toast("앱을 고르세요"); return false }
+        prefs.component = sel.second
+        prefs.width = w
+        prefs.height = h
+        prefs.dpi = d
+        prefs.autoFit = autoFit.isChecked
+        prefs.forceStop = forceStop.isChecked
+        return true
+    }
+
+    // ---------------------------------------------------------------- preview surface
+
+    override fun surfaceCreated(holder: SurfaceHolder) {}
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        DisplaySession.attachOutput(this, DisplaySession.PRIORITY_PREVIEW, holder.surface, width, height)
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        DisplaySession.detachOutput(this)
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+}
