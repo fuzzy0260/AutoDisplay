@@ -86,6 +86,26 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        handleIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /**
+     * adb 테스트용:
+     *   am start -n dev.autodisplay/.ui.MainActivity --es component pkg/.Activity --ez start true
+     */
+    private fun handleIntent(intent: Intent?) {
+        val component = intent?.getStringExtra(EXTRA_COMPONENT) ?: return
+        val idx = apps.indexOfFirst { it.second == component || it.second.substringBefore('/') == component }
+        if (idx < 0) { toast("앱을 찾을 수 없습니다: $component"); return }
+        spinner.setSelection(idx)
+        if (intent.getBooleanExtra(EXTRA_START, false) && save()) {
+            DisplaySession.start(this, prefs.config()) { err -> if (err != null) toast(err.message ?: err.toString()) }
+        }
     }
 
     override fun onResume() {
@@ -123,10 +143,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
                     ComponentName(it.activityInfo.packageName, it.activityInfo.name).flattenToString()
             }
             .sortedBy { it.first.lowercase() }
+        android.util.Log.i("AutoDisplay.UI", "launcher apps: ${apps.size}")
         spinner.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_dropdown_item,
+            this, android.R.layout.simple_spinner_item,
             apps.map { "${it.first}  (${it.second.substringBefore('/')})" },
-        )
+        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
         val idx = apps.indexOfFirst { it.second == prefs.component }
         if (idx >= 0) spinner.setSelection(idx)
     }
@@ -163,4 +184,9 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
+    private companion object {
+        const val EXTRA_COMPONENT = "component"
+        const val EXTRA_START = "start"
+    }
 }
