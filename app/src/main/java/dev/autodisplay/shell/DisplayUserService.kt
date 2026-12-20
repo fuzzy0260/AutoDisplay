@@ -3,6 +3,7 @@ package dev.autodisplay.shell
 import android.content.AttributionSource
 import android.content.Context
 import android.content.ContextWrapper
+import android.media.AudioManager
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Binder
@@ -41,6 +42,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
 
     private val baseContext: Context
     private val shellContext: Context
+    private val audio: AudioRedirector
 
     private var display: VirtualDisplay? = null
     private var dpi = 160
@@ -50,6 +52,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
         baseContext = context ?: systemContext()
         shellContext = ShellContext(baseContext)
         Log.i(TAG, "started uid=${Process.myUid()} pkg=${shellContext.packageName}")
+        audio = AudioRedirector(shellContext, newAudioManager())
     }
 
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -106,6 +109,17 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
                     val n = taskCount()
                     reply?.writeNoException()
                     reply?.writeInt(n)
+                }
+                Proto.AUDIO_REDIRECT -> {
+                    val pkg = data.readString().orEmpty()
+                    // AudioPolicy 는 checkCallingOrSelfPermission 으로 권한을 본다. 바인더 호출 중이면
+                    // 호출자(앱) uid 로 검사되므로 shell 자신의 신원으로 돌려 놓고 부른다.
+                    val ident = Binder.clearCallingIdentity()
+                    val err = try {
+                        if (pkg.isEmpty()) { audio.stop(); "" } else { audio.start(pkg); audio.lastError.orEmpty() }
+                    } finally { Binder.restoreCallingIdentity(ident) }
+                    reply?.writeNoException()
+                    reply?.writeString(err)
                 }
             }
         } catch (t: Throwable) {
@@ -171,6 +185,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
     }
 
     private fun releaseDisplay() {
+        audio.stop()
         display?.let {
             Log.i(TAG, "release display #${it.display.displayId}")
             it.release()
@@ -309,6 +324,16 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /** AudioManager(Context) 는 hidden 생성자. 패키지명을 shell 로 맞춘 컨텍스트로 만든다 */
+    private fun newAudioManager(): AudioManager = runCatching {
+        val ctor = AudioManager::class.java.getDeclaredConstructor(Context::class.java)
+        ctor.isAccessible = true
+        ctor.newInstance(shellContext)
+    }.getOrElse {
+        Log.w(TAG, "AudioManager(Context) failed, falling back", it)
+        shellContext.getSystemService(AudioManager::class.java)
+    }
 
     private fun readSurface(p: Parcel): Surface? =
         if (p.readInt() != 0) Surface.CREATOR.createFromParcel(p) else null

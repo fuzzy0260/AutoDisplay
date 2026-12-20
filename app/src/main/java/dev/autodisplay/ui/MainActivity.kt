@@ -39,6 +39,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var editDpi: EditText
     private lateinit var autoFit: CheckBox
     private lateinit var forceStop: CheckBox
+    private lateinit var audioBox: CheckBox
     private lateinit var preview: SurfaceView
     private lateinit var favText: TextView
     private lateinit var btnFav: Button
@@ -77,6 +78,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         editDpi.setText(prefs.dpi.toString())
         autoFit.isChecked = prefs.autoFit
         forceStop.isChecked = prefs.forceStop
+        audioBox = findViewById(R.id.checkAudio)
+        audioBox.isChecked = prefs.audioGuidance
+        audioBox.setOnCheckedChangeListener { _, on ->
+            if (prefs.audioGuidance != on) { prefs.audioGuidance = on; DisplaySession.refreshAudio(this) }
+        }
 
         findViewById<Button>(R.id.btnPerm).setOnClickListener {
             if (!Privileged.shizukuRunning()) toast("Shizuku 앱을 먼저 실행(시작)하세요")
@@ -125,6 +131,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
+        audioBox.isChecked = prefs.audioGuidance
         Privileged.listener = { refresh() }
         DisplaySession.statusListener = { refresh() }
         Privileged.bind()

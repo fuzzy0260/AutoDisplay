@@ -88,6 +88,12 @@
             android:text="실행 전 강제종료" />
     </LinearLayout>
 
+    <CheckBox
+        android:id="@+id/checkAudio"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="앱 소리를 AA 내비 안내로 보내기 (라디오/음악 위에 안내)" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

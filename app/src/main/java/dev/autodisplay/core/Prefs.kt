@@ -28,6 +28,11 @@ class Prefs(context: Context) {
         get() = p.getBoolean("autoFit", true)
         set(v) = p.edit().putBoolean("autoFit", v).apply()
 
+    /** 띄운 앱 소리를 AA 내비 안내 채널로 보낼지 */
+    var audioGuidance: Boolean
+        get() = p.getBoolean("audioGuidance", true)
+        set(v) = p.edit().putBoolean("audioGuidance", v).apply()
+
     var forceStop: Boolean
         get() = p.getBoolean("forceStop", false)
         set(v) = p.edit().putBoolean("forceStop", v).apply()

@@ -40,6 +40,10 @@ class DisplayServiceClient(val binder: IBinder) {
 
     fun taskCount(): Int = call(Proto.TASK_COUNT, {}) { it.readInt() }
 
+    /** 패키지 소리를 내비 안내 채널로 보낸다 (null 이면 끔). 실패하면 오류 메시지 */
+    fun redirectAudio(pkg: String?): String? =
+        call(Proto.AUDIO_REDIRECT, { it.writeString(pkg.orEmpty()) }) { it.readString() }?.takeIf { it.isNotEmpty() }
+
     /** oneway: 같은 binder 로의 oneway 호출은 순서가 보장된다 */
     fun injectMotion(action: Int, downTime: Long, eventTime: Long, ids: IntArray, coords: FloatArray) =
         post(Proto.INJECT_MOTION) {

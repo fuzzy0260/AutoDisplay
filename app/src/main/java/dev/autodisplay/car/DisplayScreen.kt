@@ -56,6 +56,7 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
     private val runningListener: (Boolean) -> Unit = { applyMode() }
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "favorites" || key == "recent") repaintLauncher()
+        if (key == "audioGuidance") invalidate()
     }
 
     init {
@@ -80,9 +81,21 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
             .setOnClickListener { if (DisplaySession.isRunning) DisplaySession.touch.key(KeyEvent.KEYCODE_BACK) }
             .build()
         // 맵 제스처(onScroll/onScale)를 받으려면 PAN 액션이 있어야 한다
+        val guidance = prefs.audioGuidance
+        val audio = Action.Builder()
+            .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext,
+                if (guidance) R.drawable.ic_audio_nav else R.drawable.ic_audio_media)).build())
+            .setOnClickListener {
+                val on = !prefs.audioGuidance
+                prefs.audioGuidance = on // 리스너가 invalidate
+                DisplaySession.refreshAudio(carContext)
+                CarToast.makeText(carContext, if (on) "앱 소리 → 내비 안내" else "앱 소리 → 원래대로(음악)", CarToast.LENGTH_SHORT).show()
+            }
+            .build()
+
         val mapActions = ActionStrip.Builder().addAction(Action.PAN).build()
         return NavigationTemplate.Builder()
-            .setActionStrip(ActionStrip.Builder().addAction(back).build())
+            .setActionStrip(ActionStrip.Builder().addAction(audio).addAction(back).build())
             .setMapActionStrip(mapActions)
             .build()
     }

@@ -101,6 +101,7 @@ object DisplaySession {
                 status("앱 실행 중: ${cfg.component}")
                 client.launchApp(cfg.component, cfg.forceStop)
                 component = cfg.component
+                applyAudio(app, client)
                 Prefs(app).addRecent(cfg.component)
                 watchTasks(app)
                 notifyRunning()
@@ -128,6 +129,25 @@ object DisplaySession {
             status("중지됨")
             app.stopService(Intent(app, DisplayHostService::class.java))
         }
+    }
+
+    // ---------------------------------------------------------------- audio
+
+    /** 설정에 따라 띄운 앱 소리를 AA 내비 안내 채널로 돌린다. worker 스레드 */
+    private fun applyAudio(app: Context, given: DisplayServiceClient? = null) {
+        val client = given ?: Privileged.client ?: return
+        val pkg = component?.substringBefore('/')?.takeIf { Prefs(app).audioGuidance && isRunning }
+        val err = runCatching { client.redirectAudio(pkg) }.getOrElse { it.message }
+        if (err != null) {
+            Log.w(TAG, "audio redirect: $err")
+            status("소리 안내 채널 전환 실패: $err")
+        }
+    }
+
+    /** 폰에서 설정을 바꿨을 때 */
+    fun refreshAudio(context: Context) {
+        val app = context.applicationContext
+        worker.execute { applyAudio(app) }
     }
 
     // ---------------------------------------------------------------- app exit watch
