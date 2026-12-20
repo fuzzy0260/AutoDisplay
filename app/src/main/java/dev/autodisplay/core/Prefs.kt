@@ -31,6 +31,15 @@ class Prefs(context: Context) {
         get() = p.getBoolean("forceStop", false)
         set(v) = p.edit().putBoolean("forceStop", v).apply()
 
+    /** 최근에 실행한 앱 (앞이 최신). AA 앱 선택 목록 맨 위에 보여 준다 */
+    val recent: List<String>
+        get() = p.getString("recent", "").orEmpty().split('\n').filter { it.isNotEmpty() }
+
+    fun addRecent(component: String) {
+        val list = (listOf(component) + recent.filter { it != component }).take(10)
+        p.edit().putString("recent", list.joinToString("\n")).apply()
+    }
+
     fun config(w: Int = width, h: Int = height) =
         DisplaySession.Config(component, w, h, dpi, forceStop)
 }

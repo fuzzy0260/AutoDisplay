@@ -17,6 +17,8 @@ class DisplayServiceClient(val binder: IBinder) {
             it.writeInt(1)
             surface.writeToParcel(it, 0)
             it.writeInt(width); it.writeInt(height); it.writeInt(dpi)
+            // 이 프로세스가 죽으면 서비스가 디스플레이를 정리하도록 생존 토큰을 넘긴다
+            it.writeStrongBinder(clientToken)
         }) { it.readInt() }
 
     fun resizeDisplay(width: Int, height: Int, dpi: Int) =
@@ -71,5 +73,9 @@ class DisplayServiceClient(val binder: IBinder) {
         } finally {
             data.recycle()
         }
+    }
+
+    private companion object {
+        val clientToken = android.os.Binder()
     }
 }

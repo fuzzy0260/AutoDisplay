@@ -7,6 +7,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Binder
 import android.os.Build
+import android.os.IBinder
 import android.os.Parcel
 import android.os.Process
 import android.os.SystemClock
@@ -65,6 +66,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
                 Proto.CREATE -> {
                     val surface = readSurface(data)
                     val id = createDisplay(surface, data.readInt(), data.readInt(), data.readInt())
+                    watchClient(data.readStrongBinder())
                     reply?.writeNoException()
                     reply?.writeInt(id)
                 }
@@ -145,6 +147,22 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
             }
         }
         throw IllegalStateException("VirtualDisplay 생성 실패: ${last?.message}", last)
+    }
+
+    private var client: IBinder? = null
+    private val clientDeath = IBinder.DeathRecipient {
+        // 앱 프로세스가 죽었다 (재설치, 강제 종료 등). 디스플레이를 남겨 두지 않는다.
+        Log.i(TAG, "client died, releasing display and exiting")
+        runCatching { releaseDisplay() }
+        System.exit(0)
+    }
+
+    private fun watchClient(token: IBinder?) {
+        if (token == null || token === client) return
+        client?.unlinkToDeath(clientDeath, 0)
+        runCatching { token.linkToDeath(clientDeath, 0) }
+            .onSuccess { client = token }
+            .onFailure { clientDeath.binderDied() }
     }
 
     private fun releaseDisplay() {

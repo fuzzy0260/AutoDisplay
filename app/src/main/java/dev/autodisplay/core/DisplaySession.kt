@@ -62,6 +62,15 @@ object DisplaySession {
     var statusListener: ((String) -> Unit)? = null
     @Volatile var lastStatus: String = "대기 중"; private set
 
+    /** 실행/중지 상태가 바뀔 때 (메인 스레드에서 호출) */
+    private val runningListeners = LinkedHashSet<(Boolean) -> Unit>()
+    fun addRunningListener(l: (Boolean) -> Unit) { runningListeners += l }
+    fun removeRunningListener(l: (Boolean) -> Unit) { runningListeners -= l }
+    private fun notifyRunning() {
+        val running = isRunning
+        main.post { runningListeners.toList().forEach { it(running) } }
+    }
+
     // ---------------------------------------------------------------- lifecycle
 
     /** 디스플레이가 없으면 만들고, 지정한 앱을 실행한다. 이미 있으면 앱만 (다시) 실행. */
@@ -92,6 +101,8 @@ object DisplaySession {
                 status("앱 실행 중: ${cfg.component}")
                 client.launchApp(cfg.component, cfg.forceStop)
                 component = cfg.component
+                Prefs(app).addRecent(cfg.component)
+                notifyRunning()
                 status("실행 중 · 디스플레이 #$displayId ${width}x$height · ${cfg.component.substringBefore('/')}")
             }.exceptionOrNull()
 
@@ -111,6 +122,7 @@ object DisplaySession {
             relay = null
             displayId = -1
             component = null
+            notifyRunning()
             status("중지됨")
             app.stopService(Intent(app, DisplayHostService::class.java))
         }
@@ -174,6 +186,9 @@ object DisplaySession {
     /** 출력 좌표 -> 디스플레이 좌표. token 이 현재 그려지는 출력이 아니면 null */
     fun map(token: Any, x: Float, y: Float): PointF? =
         if (isActiveOutput(token)) relay?.mapToSource(x, y) else null
+
+    /** token 의 Surface 를 붙이려 했지만 아직 그리지 못하는 중 (이전 생산자가 연결을 놓지 않음) */
+    fun isOutputStuck(token: Any): Boolean = isActiveOutput(token) && relay?.outputPending == true
 
     fun outputToDisplayScale(): Float = relay?.outputToSourceScale() ?: 1f
 

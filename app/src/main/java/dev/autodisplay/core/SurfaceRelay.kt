@@ -40,6 +40,13 @@ class SurfaceRelay {
     private var pbuffer: EGLSurface = EGL14.EGL_NO_SURFACE
     private var window: EGLSurface = EGL14.EGL_NO_SURFACE
     private var windowSurface: Surface? = null
+    /** 붙이려다 실패한 출력. 이전 생산자(죽은 프로세스, 호스트)가 아직 연결돼 있으면 잠시 뒤 다시 시도 */
+    private var pendingSurface: Surface? = null
+    private var retries = 0
+    private val retry = Runnable { retryWindow() }
+
+    /** 붙이려는 출력 Surface 에 아직 그리지 못하고 있음 */
+    @Volatile var outputPending = false; private set
 
     private var program = 0
     private var aPos = 0
@@ -80,16 +87,17 @@ class SurfaceRelay {
 
     /** 출력 Surface 변경. null 이면 출력만 끊고 디스플레이는 유지 */
     fun setOutput(surface: Surface?, width: Int, height: Int, contentRect: Rect?) = sync {
-        if (surface !== windowSurface) {
+        if (surface !== windowSurface || window == EGL14.EGL_NO_SURFACE) {
             destroyWindow()
-            if (surface != null && surface.isValid) {
-                val s = EGL14.eglCreateWindowSurface(egl, config, surface, intArrayOf(EGL14.EGL_NONE), 0)
-                if (s == null || s == EGL14.EGL_NO_SURFACE) {
-                    Log.e(TAG, "eglCreateWindowSurface failed: 0x${Integer.toHexString(EGL14.eglGetError())}")
-                } else {
-                    window = s
-                    windowSurface = surface
-                }
+            handler.removeCallbacks(retry)
+            pendingSurface = null
+            retries = 0
+            if (surface != null && surface.isValid && !createWindow(surface)) {
+                pendingSurface = surface
+                outputPending = true
+                handler.postDelayed(retry, RETRY_MS)
+            } else {
+                outputPending = false
             }
         }
         outWidth = width
@@ -125,6 +133,8 @@ class SurfaceRelay {
     fun release() {
         runCatching {
             sync {
+                handler.removeCallbacks(retry)
+                pendingSurface = null
                 destroyWindow()
                 st?.setOnFrameAvailableListener(null)
                 st?.release(); st = null
@@ -198,6 +208,34 @@ class SurfaceRelay {
         val l = area.left + (area.width() - w) / 2f
         val t = area.top + (area.height() - h) / 2f
         fitRect = RectF(l, t, l + w, t + h)
+    }
+
+    private fun createWindow(surface: Surface): Boolean {
+        val s = EGL14.eglCreateWindowSurface(egl, config, surface, intArrayOf(EGL14.EGL_NONE), 0)
+        if (s == null || s == EGL14.EGL_NO_SURFACE) {
+            Log.w(TAG, "eglCreateWindowSurface failed: 0x${Integer.toHexString(EGL14.eglGetError())} (try ${retries + 1})")
+            return false
+        }
+        window = s
+        windowSurface = surface
+        return true
+    }
+
+    private fun retryWindow() {
+        val surface = pendingSurface ?: return
+        if (!surface.isValid) { pendingSurface = null; return }
+        if (createWindow(surface)) {
+            Log.i(TAG, "output attached after ${retries + 1} retries")
+            pendingSurface = null
+            outputPending = false
+            draw()
+        } else if (++retries < MAX_RETRIES) {
+            handler.postDelayed(retry, RETRY_MS)
+        } else {
+            Log.e(TAG, "giving up on output surface")
+            pendingSurface = null
+            outputPending = false
+        }
     }
 
     private fun destroyWindow() {
@@ -298,6 +336,8 @@ class SurfaceRelay {
 
     companion object {
         private const val TAG = "AutoDisplay.Relay"
+        private const val RETRY_MS = 500L
+        private const val MAX_RETRIES = 40
 
         private const val VERTEX_SHADER = """
             attribute vec4 aPos;
