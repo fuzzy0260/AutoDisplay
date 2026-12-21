@@ -66,16 +66,34 @@ class Prefs(context: Context) {
         }
     }
 
+    /** 태블릿 모드로 띄울 앱 패키지들. 화면을 태블릿 크기(폭 600dp 이상)로 만들어 세로 고정 앱도 가로 전체를 쓰게 한다 */
+    private val tabletApps: Set<String>
+        get() = p.getStringSet("tabletApps", emptySet()).orEmpty()
+
+    fun isTablet(component: String): Boolean = component.substringBefore('/') in tabletApps
+
+    fun setTablet(component: String, on: Boolean) {
+        val pkg = component.substringBefore('/')
+        if (pkg.isEmpty()) return
+        p.edit().putStringSet("tabletApps", if (on) tabletApps + pkg else tabletApps - pkg).apply()
+    }
+
     fun addListener(l: SharedPreferences.OnSharedPreferenceChangeListener) =
         p.registerOnSharedPreferenceChangeListener(l)
 
     fun removeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) =
         p.unregisterOnSharedPreferenceChangeListener(l)
 
-    fun config(w: Int = width, h: Int = height, resizable: Boolean = true) =
-        DisplaySession.Config(component, w, h, dpi, forceStop, resizable)
+    fun config(w: Int = width, h: Int = height, resizable: Boolean = true, component: String = this.component) =
+        DisplaySession.Config(component, w, h, dpi, forceStop, resizable, isTablet(component))
 
     companion object {
         const val MAX_FAVORITES = 5
+        /** Android 16 이 앱의 방향 고정을 무시하는 최소 화면 폭 */
+        private const val TABLET_SW_DP = 600
+
+        /** 태블릿 모드 밀도: 짧은 변이 [TABLET_SW_DP] 이상이 되도록 낮춘다 (원래 밀도보다 높이지는 않는다) */
+        fun tabletDpi(w: Int, h: Int, dpi: Int): Int =
+            minOf(dpi, minOf(w, h) * 160 / TABLET_SW_DP).coerceAtLeast(60)
     }
 }

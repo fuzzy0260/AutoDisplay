@@ -33,7 +33,12 @@ object DisplaySession {
         val forceStop: Boolean,
         /** 방향/비율 고정을 무시하게 하는 호환 설정을 켜고 실행 (세로 화면에 가로 고정 앱을 꽉 채울 때) */
         val resizable: Boolean = false,
-    )
+        /** 태블릿 모드: 밀도를 낮춰 폭 600dp 이상 화면으로 만든다 (세로 고정 앱도 가로 전체 사용) */
+        val tablet: Boolean = false,
+    ) {
+        /** 실제로 디스플레이에 쓸 밀도 */
+        fun displayDpi(w: Int = width, h: Int = height): Int = if (tablet) Prefs.tabletDpi(w, h, dpi) else dpi
+    }
 
     private class Output(
         val token: Any,
@@ -55,6 +60,7 @@ object DisplaySession {
     @Volatile var width = 0; private set
     @Volatile var height = 0; private set
     @Volatile var dpi = 160; private set
+    @Volatile private var config: Config? = null
     @Volatile var component: String? = null; private set
 
     val isRunning: Boolean get() = displayId >= 0
@@ -89,23 +95,35 @@ object DisplaySession {
                     ?: error("Shizuku 서비스에 연결하지 못했습니다 (Shizuku 실행/권한 확인)")
 
                 if (!isRunning) {
-                    status("디스플레이 생성 중 ${cfg.width}x${cfg.height}@${cfg.dpi}")
+                    status("디스플레이 생성 중 ${cfg.width}x${cfg.height}@${cfg.displayDpi()}${if (cfg.tablet) " (태블릿)" else ""}")
                     val r = SurfaceRelay()
                     try {
                         val input = r.start(cfg.width, cfg.height)
-                        displayId = client.createDisplay(input, cfg.width, cfg.height, cfg.dpi)
+                        displayId = client.createDisplay(input, cfg.width, cfg.height, cfg.displayDpi())
                     } catch (t: Throwable) {
                         r.release()
                         throw t
                     }
                     relay = r
-                    width = cfg.width; height = cfg.height; dpi = cfg.dpi
+                    width = cfg.width; height = cfg.height; dpi = cfg.displayDpi(); config = cfg
                     applyActive()
                     startHostService(app)
                 }
 
+                // 디스플레이가 이미 있으면 이 앱의 태블릿 모드에 맞게 밀도만 바꾸고, 바뀌었으면 앱을 새로 띄운다
+                var restart = cfg.forceStop
+                if (config !== cfg) {
+                    val d = cfg.displayDpi(width, height)
+                    if (d != dpi) {
+                        client.resizeDisplay(width, height, d)
+                        dpi = d
+                        restart = true
+                    }
+                    config = cfg
+                }
+
                 status("앱 실행 중: ${cfg.component}")
-                client.launchApp(cfg.component, cfg.forceStop, cfg.resizable)
+                client.launchApp(cfg.component, restart, cfg.resizable)
                 component = cfg.component
                 applyAudio(app, client)
                 Prefs(app).addRecent(cfg.component)
@@ -227,8 +245,9 @@ object DisplaySession {
         if (!isRunning || (w == width && h == height)) return
         runCatching {
             relay?.setSourceSize(w, h)
-            Privileged.client?.resizeDisplay(w, h, dpi)
-            width = w; height = h
+            val d = config?.displayDpi(w, h) ?: dpi
+            Privileged.client?.resizeDisplay(w, h, d)
+            width = w; height = h; dpi = d
             status("리사이즈 ${w}x$h · 디스플레이 #$displayId")
         }.onFailure { Log.e(TAG, "resize failed", it) }
     }

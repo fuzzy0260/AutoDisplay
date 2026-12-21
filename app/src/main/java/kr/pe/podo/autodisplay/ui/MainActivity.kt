@@ -40,11 +40,13 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var autoFit: CheckBox
     private lateinit var forceStop: CheckBox
     private lateinit var audioBox: CheckBox
+    private lateinit var tabletBox: CheckBox
     private lateinit var preview: SurfaceView
     private lateinit var favText: TextView
     private lateinit var btnFav: Button
 
     private var apps: List<Pair<String, String>> = emptyList() // label, component
+    private var settingTablet = false
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,6 +64,20 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         preview = findViewById(R.id.preview)
         favText = findViewById(R.id.favText)
         btnFav = findViewById(R.id.btnFav)
+
+        tabletBox = findViewById(R.id.checkTablet)
+        tabletBox.setOnCheckedChangeListener { _, on ->
+            if (settingTablet) return@setOnCheckedChangeListener
+            val sel = apps.getOrNull(spinner.selectedItemPosition) ?: return@setOnCheckedChangeListener
+            prefs.setTablet(sel.second, on)
+            // 지금 띄워 둔 앱이면 바로 새 설정으로 다시 띄운다
+            val running = DisplaySession.component
+            if (DisplaySession.isRunning && running != null && running.substringBefore('/') == sel.second.substringBefore('/')) {
+                DisplaySession.start(this, prefs.config(DisplaySession.width, DisplaySession.height, component = running)) { err ->
+                    if (err != null) toast(err.message ?: err.toString())
+                }
+            }
+        }
 
         loadApps()
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -152,6 +168,11 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         favText.text = "즐겨찾기 ${favs.size}/${Prefs.MAX_FAVORITES}: " + names.joinToString(", ").ifEmpty { "없음" }
         val sel = apps.getOrNull(spinner.selectedItemPosition)
         btnFav.text = if (sel != null && sel.second in favs) "★ 빼기" else "☆ 추가"
+        tabletBox.isEnabled = sel != null
+        tabletBox.text = "태블릿 모드" + (sel?.let { " (${it.first})" } ?: "")
+        settingTablet = true
+        tabletBox.isChecked = sel != null && prefs.isTablet(sel.second)
+        settingTablet = false
     }
 
     private fun refresh() {

@@ -89,6 +89,19 @@
     </LinearLayout>
 
     <CheckBox
+        android:id="@+id/checkTablet"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="태블릿 모드" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="32dp"
+        android:textSize="12sp"
+        android:text="고른 앱마다 따로 저장됩니다. 세로 전용 앱도 가로 전체를 쓰지만 글씨가 작아집니다." />
+
+    <CheckBox
         android:id="@+id/checkAudio"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
