@@ -40,6 +40,7 @@ object DisplaySession {
         var width: Int,
         var height: Int,
         var content: Rect?,
+        val fill: Boolean,
     )
 
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "display-session") }
@@ -232,10 +233,11 @@ object DisplaySession {
 
     // ---------------------------------------------------------------- outputs
 
-    fun attachOutput(token: Any, priority: Int, surface: Surface, w: Int, h: Int, content: Rect? = null) {
+    /** fill: 비율을 무시하고 영역을 꽉 채워 그린다 (터치도 같은 비율로 되돌린다) */
+    fun attachOutput(token: Any, priority: Int, surface: Surface, w: Int, h: Int, content: Rect? = null, fill: Boolean = false) {
         synchronized(outputs) {
             outputs.removeAll { it.token === token }
-            outputs.add(Output(token, priority, surface, w, h, content?.let { Rect(it) }))
+            outputs.add(Output(token, priority, surface, w, h, content?.let { Rect(it) }, fill))
         }
         applyActive()
     }
@@ -275,7 +277,7 @@ object DisplaySession {
         val o = activeOutput()
         runCatching {
             if (o == null) r.setOutput(null, 0, 0, null)
-            else r.setOutput(o.surface, o.width, o.height, o.content)
+            else r.setOutput(o.surface, o.width, o.height, o.content, o.fill)
         }.onFailure { Log.w(TAG, "setOutput failed", it) }
     }
 

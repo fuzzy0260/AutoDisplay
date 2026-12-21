@@ -68,6 +68,8 @@ class SurfaceRelay {
     private var outWidth = 0
     private var outHeight = 0
     private var content: Rect? = null
+    /** true 면 비율을 무시하고 영역을 꽉 채운다 (AA), false 면 비율 유지 레터박스 (폰 미리보기) */
+    private var stretch = false
 
     /** 출력 좌표계(왼쪽 위 원점)에서 디스플레이 영상이 그려지는 영역 */
     @Volatile var fitRect = RectF(); private set
@@ -86,7 +88,7 @@ class SurfaceRelay {
     }
 
     /** 출력 Surface 변경. null 이면 출력만 끊고 디스플레이는 유지 */
-    fun setOutput(surface: Surface?, width: Int, height: Int, contentRect: Rect?) = sync {
+    fun setOutput(surface: Surface?, width: Int, height: Int, contentRect: Rect?, fill: Boolean = false) = sync {
         if (surface !== windowSurface || window == EGL14.EGL_NO_SURFACE) {
             destroyWindow()
             handler.removeCallbacks(retry)
@@ -103,6 +105,7 @@ class SurfaceRelay {
         outWidth = width
         outHeight = height
         content = contentRect?.let { Rect(it) }
+        stretch = fill
         computeFit()
         if (window != EGL14.EGL_NO_SURFACE) draw()
     }
@@ -202,6 +205,9 @@ class SurfaceRelay {
             fitRect = RectF(); return
         }
         val area = content?.takeIf { !it.isEmpty } ?: Rect(0, 0, outWidth, outHeight)
+        if (stretch) {
+            fitRect = RectF(area); return
+        }
         val s = min(area.width().toFloat() / sourceWidth, area.height().toFloat() / sourceHeight)
         val w = sourceWidth * s
         val h = sourceHeight * s

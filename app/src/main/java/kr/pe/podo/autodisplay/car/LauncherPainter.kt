@@ -25,17 +25,22 @@ object LauncherPainter {
 
     private class App(val component: String, val label: String, val icon: Drawable)
 
-    fun paint(context: Context, w: Int, h: Int, favorites: List<String>, recents: List<String>): Result {
+    /** left/right: 그리드를 놓을 가로 범위 (옆에 음악 카드가 붙으면 그 앞까지) */
+    fun paint(
+        context: Context, w: Int, h: Int, favorites: List<String>, recents: List<String>,
+        left: Int = 0, right: Int = w,
+    ): Result {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(BG)
 
-        val side = (w * 0.03f).coerceAtLeast(16f)
+        val aw = (right - left).coerceAtLeast(1)
+        val side = left + (aw * 0.03f).coerceAtLeast(16f)
         // 위쪽은 AA 버튼(오른쪽 위 원)이 겹치는 자리라 비워 둔다
         val top = h * 0.22f
         val bottom = h - h * 0.04f
         val secH = (bottom - top) / 2f
-        val cellW = (w - side * 2) / COLUMNS
+        val cellW = (right - side - (side - left)) / COLUMNS
 
         val label = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LABEL; textSize = secH * 0.12f; typeface = Typeface.DEFAULT_BOLD

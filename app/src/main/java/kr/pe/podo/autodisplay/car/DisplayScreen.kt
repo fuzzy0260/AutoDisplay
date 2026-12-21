@@ -121,14 +121,19 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         Log.d(TAG, "visible area $visibleArea")
         this.visibleArea = Rect(visibleArea)
         if (DisplaySession.isRunning || starting) DisplaySession.setContentRect(this, contentRect())
+        else if (surface != null) repaintLauncher()
     }
 
     /**
      * 가상 디스플레이를 그릴 영역. 옆에 음악 카드가 붙거나 작은 창이 되어 보이는 영역이 줄면 그 안에
-     * 비율을 맞춰 축소해 그린다 (디스플레이 크기는 그대로, 터치는 relay 가 같은 비율로 되돌린다).
+     * 꽉 채워 그린다 (비율은 무시, 디스플레이 크기는 그대로, 터치는 relay 가 같은 비율로 되돌린다).
      * 위쪽 버튼이 나왔다 숨었다 하며 바뀌는 윗변과 가장자리 몇 픽셀 여백은 무시한다.
      * null 이면 Surface 전체.
      */
+    /** 지금 앱이 그려질 영역의 크기 (보이는 영역, 없으면 Surface 전체) */
+    private fun areaSize(): Pair<Int, Int> =
+        contentRect()?.let { it.width() to it.height() } ?: (surfaceWidth to surfaceHeight)
+
     private fun contentRect(): Rect? {
         val v = visibleArea ?: return null
         val w = surfaceWidth
@@ -154,11 +159,12 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         val s = surface ?: return
         if (DisplaySession.isRunning || starting) {
             launcher.detach()
-            DisplaySession.attachOutput(this, DisplaySession.PRIORITY_CAR, s, surfaceWidth, surfaceHeight, contentRect())
-            // 디스플레이 크기는 처음 AA 에 맞출 때 한 번만 바꾼다. 그 뒤로 AA 화면이 줄거나 바뀌어도
-            // 앱 화면(캔버스)은 그대로 두고 축소해 그린다 (리사이즈는 앱 재생성/재배치를 부른다).
+            DisplaySession.attachOutput(this, DisplaySession.PRIORITY_CAR, s, surfaceWidth, surfaceHeight, contentRect(), fill = true)
+            // 디스플레이 크기는 처음 AA 에 맞출 때 한 번만 바꾼다. 그 뒤로 AA 화면이 줄거나 비율이 바뀌어도
+            // 앱 화면(캔버스)은 그대로 두고 그 영역에 꽉 채워 그린다 (리사이즈는 앱 재생성/재배치를 부른다).
             if (prefs.autoFit && DisplaySession.isRunning && !DisplaySession.sizeLocked) {
-                DisplaySession.requestResize(surfaceWidth, surfaceHeight)
+                val (w, h) = areaSize()
+                DisplaySession.requestResize(w, h)
                 DisplaySession.sizeLocked = true
             }
             main.removeCallbacks(stuckCheck)
@@ -176,9 +182,13 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         if (w <= 0 || h <= 0) return
         val favorites = prefs.favorites.take(LauncherPainter.COLUMNS)
         val recents = prefs.recent.filter { it !in favorites }.take(LauncherPainter.COLUMNS)
+        // 옆 카드에 가리는 쪽은 비우고 보이는 가로 범위에만 그리드를 놓는다
+        val v = visibleArea
+        val left = v?.left?.coerceIn(0, w) ?: 0
+        val right = v?.right?.coerceIn(left + 1, w) ?: w
         val gen = ++paintGen
         painter.execute {
-            val r = runCatching { LauncherPainter.paint(carContext, w, h, favorites, recents) }
+            val r = runCatching { LauncherPainter.paint(carContext, w, h, favorites, recents, left, right) }
                 .onFailure { Log.e(TAG, "launcher paint failed", it) }.getOrNull() ?: return@execute
             main.post {
                 if (gen != paintGen || DisplaySession.isRunning || starting) return@post
@@ -229,12 +239,10 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         prefs.component = component
         starting = true
         applyMode() // 런처를 떼고 중계기 출력으로 붙여 둔다
-        val cfg = if (prefs.autoFit && surfaceWidth > 0 && surfaceHeight > 0) {
-            prefs.config(surfaceWidth, surfaceHeight)
-        } else {
-            prefs.config()
-        }
-        DisplaySession.sizeLocked = cfg.width == surfaceWidth && cfg.height == surfaceHeight
+        // 작은 창/분할 화면에서 새로 실행하면 지금 보이는 영역 비율로 만든다
+        val (w, h) = areaSize()
+        val cfg = if (prefs.autoFit && w > 0 && h > 0) prefs.config(w, h) else prefs.config()
+        DisplaySession.sizeLocked = prefs.autoFit && w > 0 && h > 0
         DisplaySession.start(carContext, cfg) { err ->
             starting = false
             if (err != null) {
