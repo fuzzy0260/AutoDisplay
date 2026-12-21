@@ -159,7 +159,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
                 display = vd
                 dpi = d
                 Log.i(TAG, "virtual display #${vd.display.displayId} ${w}x$h@$d flags=0x${flags.toString(16)} (virtual device)")
-                return vd.display.displayId
+                return keepOrientation(vd.display.displayId)
             }
         }
 
@@ -173,7 +173,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
                     display = vd
                     dpi = d
                     Log.i(TAG, "virtual display #${vd.display.displayId} ${w}x$h@$d flags=0x${flags.toString(16)}")
-                    return vd.display.displayId
+                    return keepOrientation(vd.display.displayId)
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "createVirtualDisplay flags=0x${flags.toString(16)} failed: $t")
@@ -181,6 +181,16 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
             }
         }
         throw IllegalStateException("VirtualDisplay 생성 실패: ${last?.message}", last)
+    }
+
+    /**
+     * 세로 고정 앱이 디스플레이를 세로로 돌리지 못하게 한다. 돌아가면 AA 화면에 옆으로 누워서 나온다.
+     * 앱의 방향 요청을 무시하면 디스플레이는 만든 방향 그대로이고, 앱은 그 안에 맞춰 나온다.
+     */
+    private fun keepOrientation(id: Int): Int {
+        val out = exec("/system/bin/cmd", "window", "set-ignore-orientation-request", "-d", id.toString(), "true").trim()
+        if (out.isNotEmpty()) Log.w(TAG, "set-ignore-orientation-request: $out")
+        return id
     }
 
     private var client: IBinder? = null
