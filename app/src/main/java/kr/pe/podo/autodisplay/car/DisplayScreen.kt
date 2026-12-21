@@ -47,6 +47,8 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
     private var surface: Surface? = null
     private var surfaceWidth = 0
     private var surfaceHeight = 0
+    /** AA 가 알려 준, 카드/버튼에 가리지 않는 영역 (surface 좌표) */
+    private var visibleArea: Rect? = null
     private var cells: List<LauncherPainter.Cell> = emptyList()
     private var paintGen = 0
     /** 그리드에서 앱을 눌러 시작하는 중 (아직 isRunning 이 아님) */
@@ -117,6 +119,26 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
 
     override fun onVisibleAreaChanged(visibleArea: Rect) {
         Log.d(TAG, "visible area $visibleArea")
+        this.visibleArea = Rect(visibleArea)
+        if (DisplaySession.isRunning || starting) DisplaySession.setContentRect(this, contentRect())
+    }
+
+    /**
+     * 가상 디스플레이를 그릴 영역. 옆에 음악 카드가 붙거나 작은 창이 되어 보이는 영역이 줄면 그 안에
+     * 비율을 맞춰 축소해 그린다 (디스플레이 크기는 그대로, 터치는 relay 가 같은 비율로 되돌린다).
+     * 위쪽 버튼이 나왔다 숨었다 하며 바뀌는 윗변과 가장자리 몇 픽셀 여백은 무시한다.
+     * null 이면 Surface 전체.
+     */
+    private fun contentRect(): Rect? {
+        val v = visibleArea ?: return null
+        val w = surfaceWidth
+        val h = surfaceHeight
+        if (w <= 0 || h <= 0 || v.isEmpty) return null
+        val top = if (v.top > h * 0.3f) v.top else 0 // 버튼 줄(약 h*0.2) 보다 크게 가릴 때만
+        val r = Rect(v.left.coerceAtLeast(0), top, v.right.coerceAtMost(w), v.bottom.coerceAtMost(h))
+        if (r.isEmpty) return null
+        val full = r.width() >= w * 0.9f && r.height() >= h * 0.9f
+        return if (full) null else r
     }
 
     override fun onSurfaceDestroyed(container: SurfaceContainer) {
@@ -132,8 +154,13 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         val s = surface ?: return
         if (DisplaySession.isRunning || starting) {
             launcher.detach()
-            DisplaySession.attachOutput(this, DisplaySession.PRIORITY_CAR, s, surfaceWidth, surfaceHeight, null)
-            if (prefs.autoFit && DisplaySession.isRunning) DisplaySession.requestResize(surfaceWidth, surfaceHeight)
+            DisplaySession.attachOutput(this, DisplaySession.PRIORITY_CAR, s, surfaceWidth, surfaceHeight, contentRect())
+            // 디스플레이 크기는 처음 AA 에 맞출 때 한 번만 바꾼다. 그 뒤로 AA 화면이 줄거나 바뀌어도
+            // 앱 화면(캔버스)은 그대로 두고 축소해 그린다 (리사이즈는 앱 재생성/재배치를 부른다).
+            if (prefs.autoFit && DisplaySession.isRunning && !DisplaySession.sizeLocked) {
+                DisplaySession.requestResize(surfaceWidth, surfaceHeight)
+                DisplaySession.sizeLocked = true
+            }
             main.removeCallbacks(stuckCheck)
             main.postDelayed(stuckCheck, STUCK_CHECK_MS)
         } else {
@@ -207,6 +234,7 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         } else {
             prefs.config()
         }
+        DisplaySession.sizeLocked = cfg.width == surfaceWidth && cfg.height == surfaceHeight
         DisplaySession.start(carContext, cfg) { err ->
             starting = false
             if (err != null) {

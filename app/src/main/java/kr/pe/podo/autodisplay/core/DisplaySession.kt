@@ -56,6 +56,9 @@ object DisplaySession {
 
     val isRunning: Boolean get() = displayId >= 0
 
+    /** AA 화면에 한 번 맞췄으면 true. 그 뒤로는 크기를 바꾸지 않고 축소해 그린다. stop 하면 풀린다 */
+    @Volatile var sizeLocked = false
+
     val touch = TouchInjector(this)
 
     /** 상태 문구 (메인 스레드에서 호출) */
@@ -120,6 +123,7 @@ object DisplaySession {
         val app = context.applicationContext
         worker.execute {
             watchGen++
+            sizeLocked = false
             runCatching { Privileged.client?.releaseDisplay() }
             relay?.release()
             relay = null
