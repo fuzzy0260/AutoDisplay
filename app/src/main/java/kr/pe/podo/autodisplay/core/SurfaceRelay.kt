@@ -122,6 +122,9 @@ class SurfaceRelay {
     fun mapToSource(x: Float, y: Float): PointF? {
         val f = fitRect
         if (f.isEmpty || sourceWidth == 0) return null
+        // 레터박스 검은 여백을 누른 건 앱에 넘기지 않는다 (가장자리 몇 픽셀은 허용)
+        val slop = 8f
+        if (x < f.left - slop || x > f.right + slop || y < f.top - slop || y > f.bottom + slop) return null
         val sx = ((x - f.left) / f.width() * sourceWidth).coerceIn(0f, sourceWidth - 1f)
         val sy = ((y - f.top) / f.height() * sourceHeight).coerceIn(0f, sourceHeight - 1f)
         return PointF(sx, sy)

@@ -11,6 +11,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.text.TextPaint
 import android.text.TextUtils
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -37,10 +38,12 @@ object LauncherPainter {
         val aw = (right - left).coerceAtLeast(1)
         val side = left + (aw * 0.03f).coerceAtLeast(16f)
         // 위쪽은 AA 버튼(오른쪽 위 원)이 겹치는 자리라 비워 둔다
-        val top = h * 0.22f
+        // 세로 화면에서도 제목 칸이 지나치게 커지지 않게 폭 기준으로도 제한한다
+        val top = min(h * 0.22f, max(aw * 0.16f, 90f))
         val bottom = h - h * 0.04f
-        val secH = (bottom - top) / 2f
         val cellW = (right - side - (side - left)) / COLUMNS
+        // 줄 높이는 칸 폭에 비례하게 제한 (세로 화면이면 두 줄이 위쪽에 모인다)
+        val secH = min((bottom - top) / 2f, cellW * 1.9f)
 
         val label = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = LABEL; textSize = secH * 0.12f; typeface = Typeface.DEFAULT_BOLD
@@ -69,7 +72,11 @@ object LauncherPainter {
         c.drawText(title, left + cellW * 0.08f, labelBase, label)
         if (hint != null) {
             val hp = TextPaint(label).apply { color = HINT; typeface = Typeface.DEFAULT }
-            c.drawText(hint, left + cellW * 0.08f + label.measureText(title) + label.textSize, labelBase, hp)
+            val x = left + cellW * 0.08f + label.measureText(title) + label.textSize
+            val room = left + cellW * COLUMNS - x
+            if (room > hp.textSize) {
+                c.drawText(TextUtils.ellipsize(hint, hp, room, TextUtils.TruncateAt.END).toString(), x, labelBase, hp)
+            }
         }
 
         val iconTop = labelBase + secH * 0.08f

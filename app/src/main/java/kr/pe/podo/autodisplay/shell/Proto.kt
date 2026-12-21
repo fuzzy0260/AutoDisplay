@@ -11,7 +11,7 @@ object Proto {
     const val RESIZE = 2         // (w, h, dpi)
     const val SET_SURFACE = 3    // (Surface?)
     const val RELEASE = 4        // ()
-    const val LAUNCH = 5         // (component, forceStop) -> am 출력
+    const val LAUNCH = 5         // (component, forceStop, resizable) -> am 출력
     const val INJECT_MOTION = 6  // oneway (action, downTime, eventTime, ids[], coords[])
     const val INJECT_KEY = 7     // oneway (keyCode)
     const val DISPLAY_ID = 8     // () -> displayId

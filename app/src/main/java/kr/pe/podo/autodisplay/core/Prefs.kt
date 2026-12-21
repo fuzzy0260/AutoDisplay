@@ -29,6 +29,11 @@ class Prefs(context: Context) {
         set(v) = p.edit().putBoolean("autoFit", v).apply()
 
     /** 띄운 앱 소리를 AA 내비 안내 채널로 보낼지 */
+    /** 세로 AA 화면에서 앱을 세로로 꽉 채울지(true), 가로 캔버스로 띄울지(false) */
+    var portraitFull: Boolean
+        get() = p.getBoolean("portraitFull", true)
+        set(v) = p.edit().putBoolean("portraitFull", v).apply()
+
     var audioGuidance: Boolean
         get() = p.getBoolean("audioGuidance", true)
         set(v) = p.edit().putBoolean("audioGuidance", v).apply()
@@ -67,8 +72,8 @@ class Prefs(context: Context) {
     fun removeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) =
         p.unregisterOnSharedPreferenceChangeListener(l)
 
-    fun config(w: Int = width, h: Int = height) =
-        DisplaySession.Config(component, w, h, dpi, forceStop)
+    fun config(w: Int = width, h: Int = height, resizable: Boolean = false) =
+        DisplaySession.Config(component, w, h, dpi, forceStop, resizable)
 
     companion object {
         const val MAX_FAVORITES = 5

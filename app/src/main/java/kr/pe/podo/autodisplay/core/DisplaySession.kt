@@ -31,6 +31,8 @@ object DisplaySession {
         val height: Int,
         val dpi: Int,
         val forceStop: Boolean,
+        /** 방향/비율 고정을 무시하게 하는 호환 설정을 켜고 실행 (세로 화면에 가로 고정 앱을 꽉 채울 때) */
+        val resizable: Boolean = false,
     )
 
     private class Output(
@@ -103,7 +105,7 @@ object DisplaySession {
                 }
 
                 status("앱 실행 중: ${cfg.component}")
-                client.launchApp(cfg.component, cfg.forceStop)
+                client.launchApp(cfg.component, cfg.forceStop, cfg.resizable)
                 component = cfg.component
                 applyAudio(app, client)
                 Prefs(app).addRecent(cfg.component)

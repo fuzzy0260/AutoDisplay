@@ -31,8 +31,10 @@ class DisplayServiceClient(val binder: IBinder) {
 
     fun releaseDisplay() = call(Proto.RELEASE, {}) {}
 
-    fun launchApp(component: String, forceStop: Boolean): String =
-        call(Proto.LAUNCH, { it.writeString(component); it.writeInt(if (forceStop) 1 else 0) }) {
+    fun launchApp(component: String, forceStop: Boolean, resizable: Boolean = false): String =
+        call(Proto.LAUNCH, {
+            it.writeString(component); it.writeInt(if (forceStop) 1 else 0); it.writeInt(if (resizable) 1 else 0)
+        }) {
             it.readString().orEmpty()
         }
 

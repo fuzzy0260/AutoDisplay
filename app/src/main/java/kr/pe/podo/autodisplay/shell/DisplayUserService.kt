@@ -89,7 +89,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
                     reply?.writeNoException()
                 }
                 Proto.LAUNCH -> {
-                    val out = launch(data.readString().orEmpty(), data.readInt() != 0)
+                    val out = launch(data.readString().orEmpty(), data.readInt() != 0, data.readInt() != 0)
                     reply?.writeNoException()
                     reply?.writeString(out)
                 }
@@ -197,7 +197,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
 
     // ---------------------------------------------------------------- launch
 
-    private fun launch(component: String, forceStop: Boolean): String {
+    private fun launch(component: String, forceStop: Boolean, resizable: Boolean): String {
         val id = displayId()
         check(id >= 0) { "디스플레이가 없습니다" }
         require(component.contains('/')) { "컴포넌트 형식이 아닙니다: $component" }
@@ -205,6 +205,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
 
         // 이미 메인 화면에서 실행 중이면 태스크가 메인 디스플레이로 끌려가므로 필요하면 먼저 종료
         if (forceStop) exec("/system/bin/am", "force-stop", pkg)
+        setResizable(pkg, resizable)
 
         val out = exec(
             "/system/bin/am", "start",
@@ -244,6 +245,20 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
     }
     private val rootTasksOnDisplay: Method by lazy {
         atm.javaClass.getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
+    }
+
+    /**
+     * 가로 고정 앱을 세로 디스플레이에 꽉 채우려면 시스템 레터박스를 꺼야 한다.
+     * UNIVERSAL_RESIZABLE_BY_DEFAULT 를 앱별로 켜면 방향/비율 고정이 무시된다.
+     * 상태가 바뀔 때만 건드린다 (바꾸면 시스템이 그 앱 프로세스를 종료한다).
+     */
+    private fun setResizable(pkg: String, on: Boolean) {
+        val dump = runCatching { exec("/system/bin/dumpsys", "platform_compat") }.getOrDefault("")
+        val line = dump.lineSequence().firstOrNull { it.contains("$UNIVERSAL_RESIZABLE;") }.orEmpty()
+        val now = line.contains("$pkg=true")
+        if (now == on) return
+        val out = exec("/system/bin/am", "compat", if (on) "enable" else "reset", UNIVERSAL_RESIZABLE.toString(), pkg)
+        Log.i(TAG, "compat resizable $pkg=$on -> ${out.trim()}")
     }
 
     private fun exec(vararg cmd: String): String {
@@ -360,6 +375,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
 
     companion object {
         private const val TAG = "AutoDisplay.Shell"
+        private const val UNIVERSAL_RESIZABLE = 357141415L
 
         // DisplayManager.VIRTUAL_DISPLAY_FLAG_* (일부 hidden)
         private const val FLAG_PUBLIC = 1 shl 0

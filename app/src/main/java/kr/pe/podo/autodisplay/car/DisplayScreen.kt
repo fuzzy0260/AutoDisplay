@@ -95,9 +95,21 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
             }
             .build()
 
+        val strip = ActionStrip.Builder()
+        if (portrait) {
+            // 세로 화면 전용: 세로 꽉 채우기 <-> 가로 캔버스. 누르면 앱을 새로 띄운다
+            val full = prefs.portraitFull
+            strip.addAction(Action.Builder()
+                .setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext,
+                    if (full) R.drawable.ic_orient_portrait else R.drawable.ic_orient_landscape)).build())
+                .setOnClickListener { toggleOrientation() }
+                .build())
+        }
+        strip.addAction(audio).addAction(back)
+
         val mapActions = ActionStrip.Builder().addAction(Action.PAN).build()
         return NavigationTemplate.Builder()
-            .setActionStrip(ActionStrip.Builder().addAction(audio).addAction(back).build())
+            .setActionStrip(strip.build())
             .setMapActionStrip(mapActions)
             .build()
     }
@@ -107,8 +119,10 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
     override fun onSurfaceAvailable(container: SurfaceContainer) {
         val s = container.surface ?: return
         surface = s
+        val wasPortrait = portrait
         surfaceWidth = container.width
         surfaceHeight = container.height
+        if (portrait != wasPortrait) invalidate() // 세로 화면이면 방향 토글 버튼을 넣는다
         Log.i(TAG, "surface ${container.width}x${container.height} dpi=${container.dpi}")
         applyMode()
     }
@@ -120,7 +134,7 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
     override fun onVisibleAreaChanged(visibleArea: Rect) {
         Log.d(TAG, "visible area $visibleArea")
         this.visibleArea = Rect(visibleArea)
-        if (DisplaySession.isRunning || starting) DisplaySession.setContentRect(this, contentRect())
+        if (DisplaySession.isRunning || starting) applyMode()
         else if (surface != null) repaintLauncher()
     }
 
@@ -130,10 +144,6 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
      * 위쪽 버튼이 나왔다 숨었다 하며 바뀌는 윗변과 가장자리 몇 픽셀 여백은 무시한다.
      * null 이면 Surface 전체.
      */
-    /** 지금 앱이 그려질 영역의 크기 (보이는 영역, 없으면 Surface 전체) */
-    private fun areaSize(): Pair<Int, Int> =
-        contentRect()?.let { it.width() to it.height() } ?: (surfaceWidth to surfaceHeight)
-
     private fun contentRect(): Rect? {
         val v = visibleArea ?: return null
         val w = surfaceWidth
@@ -144,6 +154,18 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         if (r.isEmpty) return null
         val full = r.width() >= w * 0.9f && r.height() >= h * 0.9f
         return if (full) null else r
+    }
+
+    /** AA 화면이 세로형인가 */
+    private val portrait: Boolean get() = surfaceHeight > surfaceWidth && surfaceWidth > 0
+
+    /** 세로 화면에서 가로 캔버스로 띄우는 중인가 (그때만 비율 유지 + 레터박스) */
+    private val landscapeCanvas: Boolean get() = portrait && !prefs.portraitFull
+
+    /** 지금 만들 디스플레이 크기. 보이는 영역(없으면 Surface 전체), 세로 화면의 가로 캔버스면 그 폭의 가로형 */
+    private fun areaSize(): Pair<Int, Int> {
+        val (w, h) = contentRect()?.let { it.width() to it.height() } ?: (surfaceWidth to surfaceHeight)
+        return if (landscapeCanvas) w to (w * LANDSCAPE_RATIO).toInt() else w to h
     }
 
     override fun onSurfaceDestroyed(container: SurfaceContainer) {
@@ -159,7 +181,8 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         val s = surface ?: return
         if (DisplaySession.isRunning || starting) {
             launcher.detach()
-            DisplaySession.attachOutput(this, DisplaySession.PRIORITY_CAR, s, surfaceWidth, surfaceHeight, contentRect(), fill = true)
+            DisplaySession.attachOutput(this, DisplaySession.PRIORITY_CAR, s, surfaceWidth, surfaceHeight, contentRect(),
+                fill = !landscapeCanvas)
             // 디스플레이 크기는 처음 AA 에 맞출 때 한 번만 바꾼다. 그 뒤로 AA 화면이 줄거나 비율이 바뀌어도
             // 앱 화면(캔버스)은 그대로 두고 그 영역에 꽉 채워 그린다 (리사이즈는 앱 재생성/재배치를 부른다).
             if (prefs.autoFit && DisplaySession.isRunning && !DisplaySession.sizeLocked) {
@@ -234,6 +257,20 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
 
     // ---------------------------------------------------------------- launch
 
+    private fun toggleOrientation() {
+        val full = !prefs.portraitFull
+        prefs.portraitFull = full
+        invalidate()
+        CarToast.makeText(carContext, if (full) "세로로 꽉 채우기" else "가로 캔버스", CarToast.LENGTH_SHORT).show()
+        val running = DisplaySession.component ?: prefs.component.takeIf { DisplaySession.isRunning }
+        if (running != null && !starting) {
+            DisplaySession.stop(carContext)
+            launch(running)
+        } else {
+            applyMode()
+        }
+    }
+
     private fun launch(component: String) {
         Log.i(TAG, "launch from grid: $component")
         prefs.component = component
@@ -241,7 +278,9 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         applyMode() // 런처를 떼고 중계기 출력으로 붙여 둔다
         // 작은 창/분할 화면에서 새로 실행하면 지금 보이는 영역 비율로 만든다
         val (w, h) = areaSize()
-        val cfg = if (prefs.autoFit && w > 0 && h > 0) prefs.config(w, h) else prefs.config()
+        // 세로 화면에서 세로로 꽉 채울 때는 가로 고정 앱의 시스템 레터박스를 끈다
+        val resizable = portrait && prefs.portraitFull
+        val cfg = if (prefs.autoFit && w > 0 && h > 0) prefs.config(w, h, resizable) else prefs.config(resizable = resizable)
         DisplaySession.sizeLocked = prefs.autoFit && w > 0 && h > 0
         DisplaySession.start(carContext, cfg) { err ->
             starting = false
@@ -269,5 +308,7 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
     private companion object {
         const val TAG = "AutoDisplay.Car"
         const val STUCK_CHECK_MS = 4000L
+        /** 세로 화면의 가로 캔버스 높이 비율 (800x480 헤드유닛과 같은 비) */
+        const val LANDSCAPE_RATIO = 0.6f
     }
 }
