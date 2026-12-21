@@ -1,11 +1,11 @@
-package dev.autodisplay.shell
+package kr.pe.podo.autodisplay.shell
 
 /**
  * 앱 프로세스 <-> Shizuku UserService(shell uid) 사이의 Binder 프로토콜.
  * AIDL 대신 직접 Parcel 을 쓴다 (Surface 를 넘기기 위한 aidl 선언 문제를 피하려고).
  */
 object Proto {
-    const val DESCRIPTOR = "dev.autodisplay.IDisplayService"
+    const val DESCRIPTOR = "kr.pe.podo.autodisplay.IDisplayService"
 
     const val CREATE = 1         // (Surface, w, h, dpi) -> displayId
     const val RESIZE = 2         // (w, h, dpi)

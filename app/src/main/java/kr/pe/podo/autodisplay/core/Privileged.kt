@@ -1,4 +1,4 @@
-package dev.autodisplay.core
+package kr.pe.podo.autodisplay.core
 
 import android.content.ComponentName
 import android.content.ServiceConnection
@@ -8,8 +8,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import dev.autodisplay.BuildConfig
-import dev.autodisplay.shell.DisplayUserService
+import kr.pe.podo.autodisplay.BuildConfig
+import kr.pe.podo.autodisplay.shell.DisplayUserService
 import rikka.shizuku.Shizuku
 
 /** Shizuku 권한 확인 + UserService 바인딩 관리 */

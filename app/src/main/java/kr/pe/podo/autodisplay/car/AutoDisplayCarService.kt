@@ -1,4 +1,4 @@
-package dev.autodisplay.car
+package kr.pe.podo.autodisplay.car
 
 import android.content.Intent
 import androidx.car.app.CarAppService

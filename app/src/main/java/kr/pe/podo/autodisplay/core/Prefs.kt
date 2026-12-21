@@ -1,4 +1,4 @@
-package dev.autodisplay.core
+package kr.pe.podo.autodisplay.core
 
 import android.content.Context
 import android.content.SharedPreferences

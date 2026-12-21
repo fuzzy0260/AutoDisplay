@@ -1,13 +1,13 @@
-package dev.autodisplay.core
+package kr.pe.podo.autodisplay.core
 
 import android.os.IBinder
 import android.os.Parcel
 import android.os.RemoteException
 import android.util.Log
 import android.view.Surface
-import dev.autodisplay.shell.Proto
+import kr.pe.podo.autodisplay.shell.Proto
 
-/** 앱 프로세스 쪽 Binder 프록시. [dev.autodisplay.shell.DisplayUserService] 와 짝. */
+/** 앱 프로세스 쪽 Binder 프록시. [kr.pe.podo.autodisplay.shell.DisplayUserService] 와 짝. */
 class DisplayServiceClient(val binder: IBinder) {
 
     val isAlive: Boolean get() = binder.isBinderAlive

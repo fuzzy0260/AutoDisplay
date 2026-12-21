@@ -1,7 +1,7 @@
-package dev.autodisplay
+package kr.pe.podo.autodisplay
 
 import android.app.Application
-import dev.autodisplay.core.Privileged
+import kr.pe.podo.autodisplay.core.Privileged
 
 class App : Application() {
     override fun onCreate() {

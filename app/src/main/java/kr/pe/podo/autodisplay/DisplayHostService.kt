@@ -1,4 +1,4 @@
-package dev.autodisplay
+package kr.pe.podo.autodisplay
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -9,8 +9,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import dev.autodisplay.core.DisplaySession
-import dev.autodisplay.ui.MainActivity
+import kr.pe.podo.autodisplay.core.DisplaySession
+import kr.pe.podo.autodisplay.ui.MainActivity
 
 /**
  * 프로세스를 포그라운드 우선순위로 붙잡아 두는 역할만 한다.
@@ -60,6 +60,6 @@ class DisplayHostService : Service() {
     companion object {
         private const val CHANNEL = "display"
         private const val NOTIFICATION_ID = 1
-        const val ACTION_STOP = "dev.autodisplay.STOP"
+        const val ACTION_STOP = "kr.pe.podo.autodisplay.STOP"
     }
 }

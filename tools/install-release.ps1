@@ -6,7 +6,7 @@ param(
     [switch]$Uninstall
 )
 $adb = "E:\Android\Sdk\platform-tools\adb.exe"
-if ($Uninstall) { & $adb uninstall dev.autodisplay }
+if ($Uninstall) { & $adb uninstall kr.pe.podo.autodisplay }
 # --user 0: 지정하지 않으면 삼성 듀얼 메신저(별도 사용자 95) 쪽에도 깔려 아이콘이 둘 생긴다
 & $adb install -r --user 0 -i com.android.vending $Apk
-& $adb shell pm list packages -i dev.autodisplay
+& $adb shell pm list packages -i kr.pe.podo.autodisplay

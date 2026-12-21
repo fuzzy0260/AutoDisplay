@@ -1,4 +1,4 @@
-package dev.autodisplay.shell
+package kr.pe.podo.autodisplay.shell
 
 import android.content.AttributionSource
 import android.content.Context

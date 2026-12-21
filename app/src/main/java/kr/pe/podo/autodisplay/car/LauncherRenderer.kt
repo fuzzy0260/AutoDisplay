@@ -1,4 +1,4 @@
-package dev.autodisplay.car
+package kr.pe.podo.autodisplay.car
 
 import android.graphics.Bitmap
 import android.opengl.EGL14

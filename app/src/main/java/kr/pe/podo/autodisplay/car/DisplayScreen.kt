@@ -1,4 +1,4 @@
-package dev.autodisplay.car
+package kr.pe.podo.autodisplay.car
 
 import android.content.SharedPreferences
 import android.graphics.PointF
@@ -22,9 +22,9 @@ import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
-import dev.autodisplay.R
-import dev.autodisplay.core.DisplaySession
-import dev.autodisplay.core.Prefs
+import kr.pe.podo.autodisplay.R
+import kr.pe.podo.autodisplay.core.DisplaySession
+import kr.pe.podo.autodisplay.core.Prefs
 import java.util.concurrent.Executors
 
 /**

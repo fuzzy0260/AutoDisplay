@@ -1,4 +1,4 @@
-package dev.autodisplay.core
+package kr.pe.podo.autodisplay.core
 
 import android.content.Context
 import android.content.Intent
@@ -8,7 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Surface
-import dev.autodisplay.DisplayHostService
+import kr.pe.podo.autodisplay.DisplayHostService
 import java.util.concurrent.Executors
 
 /**

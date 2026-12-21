@@ -1,4 +1,4 @@
-package dev.autodisplay.ui
+package kr.pe.podo.autodisplay.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -19,10 +19,10 @@ import android.widget.EditText
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
-import dev.autodisplay.R
-import dev.autodisplay.core.DisplaySession
-import dev.autodisplay.core.Prefs
-import dev.autodisplay.core.Privileged
+import kr.pe.podo.autodisplay.R
+import kr.pe.podo.autodisplay.core.DisplaySession
+import kr.pe.podo.autodisplay.core.Prefs
+import kr.pe.podo.autodisplay.core.Privileged
 
 /**
  * 설정 + 폰에서 바로 확인하는 테스트 화면.
@@ -117,7 +117,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     /**
      * adb 테스트용:
-     *   am start -n dev.autodisplay/.ui.MainActivity --es component pkg/.Activity --ez start true
+     *   am start -n kr.pe.podo.autodisplay/.ui.MainActivity --es component pkg/.Activity --ez start true
      */
     private fun handleIntent(intent: Intent?) {
         val component = intent?.getStringExtra(EXTRA_COMPONENT) ?: return

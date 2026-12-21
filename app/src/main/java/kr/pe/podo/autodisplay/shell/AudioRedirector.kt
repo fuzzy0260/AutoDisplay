@@ -1,4 +1,4 @@
-package dev.autodisplay.shell
+package kr.pe.podo.autodisplay.shell
 
 import android.content.Context
 import android.media.AudioAttributes
@@ -118,7 +118,7 @@ class AudioRedirector(private val context: Context, private val audio: AudioMana
         check(res == 0) { "registerAudioPolicy 실패 ($res)" }
         policy = pol
 
-        // AudioPolicy.createAudioRecordSink 는 프로세스 패키지명(dev.autodisplay)으로 녹음을 열어 uid 2000 과
+        // AudioPolicy.createAudioRecordSink 는 프로세스 패키지명(kr.pe.podo.autodisplay)으로 녹음을 열어 uid 2000 과
         // 안 맞아 거부된다. 같은 내용을 shell 컨텍스트로 직접 만든다.
         val rec = openSink(mix, format)
         check(rec.state == AudioRecord.STATE_INITIALIZED) { "캡처 AudioRecord 초기화 실패" }

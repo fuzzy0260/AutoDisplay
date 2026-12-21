@@ -12,11 +12,11 @@ val keystoreProps = Properties().apply {
 }
 
 android {
-    namespace = "dev.autodisplay"
+    namespace = "kr.pe.podo.autodisplay"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.autodisplay"
+        applicationId = "kr.pe.podo.autodisplay"
         // TRUSTED / ALWAYS_UNLOCKED / OWN_DISPLAY_GROUP 플래그가 Android 13(API 33)부터 있음
         minSdk = 33
         targetSdk = 35
