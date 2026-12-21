@@ -20,8 +20,8 @@ android {
         // TRUSTED / ALWAYS_UNLOCKED / OWN_DISPLAY_GROUP 플래그가 Android 13(API 33)부터 있음
         minSdk = 33
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4"
+        versionCode = 5
+        versionName = "0.5"
     }
 
     buildFeatures {
