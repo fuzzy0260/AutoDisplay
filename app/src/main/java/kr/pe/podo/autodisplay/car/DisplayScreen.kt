@@ -285,8 +285,8 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         applyMode() // 런처를 떼고 중계기 출력으로 붙여 둔다
         // 작은 창/분할 화면에서 새로 실행하면 지금 보이는 영역 비율로 만든다
         val (w, h) = areaSize()
-        // 세로 화면에서 세로로 꽉 채울 때는 가로 고정 앱의 시스템 레터박스를 끈다
-        val resizable = portrait && prefs.portraitFull
+        // 방향 고정 앱(세로 전용 앱 등)도 시스템 레터박스 없이 디스플레이 전체에 맞춰 다시 배치되게 한다
+        val resizable = true
         val cfg = if (prefs.autoFit && w > 0 && h > 0) prefs.config(w, h, resizable) else prefs.config(resizable = resizable)
         DisplaySession.sizeLocked = prefs.autoFit && w > 0 && h > 0
         DisplaySession.start(carContext, cfg) { err ->

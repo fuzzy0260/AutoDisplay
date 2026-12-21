@@ -72,7 +72,7 @@ class Prefs(context: Context) {
     fun removeListener(l: SharedPreferences.OnSharedPreferenceChangeListener) =
         p.unregisterOnSharedPreferenceChangeListener(l)
 
-    fun config(w: Int = width, h: Int = height, resizable: Boolean = false) =
+    fun config(w: Int = width, h: Int = height, resizable: Boolean = true) =
         DisplaySession.Config(component, w, h, dpi, forceStop, resizable)
 
     companion object {
