@@ -172,7 +172,7 @@ class TouchInjector(private val session: DisplaySession) {
     }
 
     private companion object {
-        const val TAP_MS = 40L
+        const val TAP_MS = 15L
         const val DRAG_IDLE_MS = 150L
         const val SCALE_IDLE_MS = 200L
         const val EDGE = 2f

@@ -150,7 +150,14 @@ class DisplayScreen(carContext: CarContext) : Screen(carContext), SurfaceCallbac
         val h = surfaceHeight
         if (w <= 0 || h <= 0 || v.isEmpty) return null
         val top = if (v.top > h * 0.3f) v.top else 0 // 버튼 줄(약 h*0.2) 보다 크게 가릴 때만
-        val r = Rect(v.left.coerceAtLeast(0), top, v.right.coerceAtMost(w), v.bottom.coerceAtMost(h))
+        // AA 가 주는 보이는 영역은 카드 안쪽 여백(모서리)만큼 줄어 있다. 카드는 그 바깥까지 Surface 를 보여 주므로
+        // 가장자리에 가까운 변은 Surface 끝까지, 다른 카드와 맞닿은 변은 같은 여백만큼 바깥으로 늘린다.
+        val snap = maxOf(48, (minOf(w, h) * 0.08f).toInt())
+        val padX = v.left.takeIf { it in 0..snap } ?: (w - v.right).takeIf { it in 0..snap } ?: 0
+        val left = if (v.left <= snap) 0 else (v.left - padX).coerceAtLeast(0)
+        val right = if (w - v.right <= snap) w else (v.right + padX).coerceAtMost(w)
+        val bottom = if (h - v.bottom <= snap) h else v.bottom
+        val r = Rect(left, top, right, bottom)
         if (r.isEmpty) return null
         val full = r.width() >= w * 0.9f && r.height() >= h * 0.9f
         return if (full) null else r
