@@ -42,6 +42,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
 
     private val baseContext: Context
     private val shellContext: Context
+    private val deviceDisplay: DeviceDisplay
     private val audio: AudioRedirector
 
     private var display: VirtualDisplay? = null
@@ -53,6 +54,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
         shellContext = ShellContext(baseContext)
         Log.i(TAG, "started uid=${Process.myUid()} pkg=${shellContext.packageName}")
         audio = AudioRedirector(shellContext, newAudioManager())
+        deviceDisplay = DeviceDisplay(shellContext) { exec(*it) }
     }
 
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -148,6 +150,19 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
             FLAG_ALWAYS_UNLOCKED or FLAG_TOUCH_FEEDBACK_DISABLED
         if (Build.VERSION.SDK_INT >= 34) full = full or FLAG_OWN_FOCUS
 
+        // 가상 기기의 디스플레이로 먼저 만든다. 그래야 폰 화면과 다른 디스플레이 그룹이 돼서
+        // 폰 화면이 꺼져도 절전되지 않는다. 안 되면 일반 VirtualDisplay 로.
+        if (Build.VERSION.SDK_INT >= 34) {
+            val devFlags = base or FLAG_TRUSTED or FLAG_ALWAYS_UNLOCKED or FLAG_TOUCH_FEEDBACK_DISABLED or FLAG_OWN_FOCUS
+            for (flags in listOf(devFlags, base or FLAG_TRUSTED, base)) {
+                val vd = deviceDisplay.create("AutoDisplay", w, h, d, surface, flags) ?: continue
+                display = vd
+                dpi = d
+                Log.i(TAG, "virtual display #${vd.display.displayId} ${w}x$h@$d flags=0x${flags.toString(16)} (virtual device)")
+                return vd.display.displayId
+            }
+        }
+
         // 기기/버전에 따라 일부 플래그 권한이 없을 수 있어 단계적으로 낮춰서 시도
         val attempts = listOf(full, base or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP, base or FLAG_TRUSTED, base)
         var last: Throwable? = null
@@ -191,6 +206,7 @@ class DisplayUserService(context: Context?) : Binder(Proto.DESCRIPTOR) {
             it.release()
         }
         display = null
+        deviceDisplay.close()
     }
 
     private fun displayId(): Int = display?.display?.displayId ?: -1

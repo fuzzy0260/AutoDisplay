@@ -67,7 +67,7 @@ shell/DisplayUserService  (Shizuku, uid 2000)
 ### 포커스를 잃었다 돌아와도 앱이 안 죽는 이유
 - VirtualDisplay는 AA Surface가 아니라 **앱이 소유한 SurfaceTexture**에 그립니다. AA Surface가 사라지면 GL 출력만 끊기고, 디스플레이는 켜진 채로 내비 앱도 계속 resumed 상태입니다.
 - 출력이 없어도 `updateTexImage()`로 프레임을 계속 소비해서 생산자 쪽이 막히지 않습니다.
-- `OWN_DISPLAY_GROUP`: 폰 화면이 꺼져도 이 디스플레이는 꺼지지 않습니다.
+- **가상 기기(VirtualDeviceManager)의 디스플레이로 생성**: 폰 화면과 다른 디스플레이 그룹이 돼서, 폰 화면이 꺼져도 절전되지 않습니다. 일반 VirtualDisplay 는 `OWN_DISPLAY_GROUP` 을 줘도 삼성 Android 16 에서 폰 화면 그룹에 묶여, 화면이 꺼지면 앱이 멈췄습니다. 가상 기기를 만들려면 CompanionDevice 연결이 필요해서 shell 이름으로 가상 연결(`02:a0:d1:5b:00:01`) 하나를 만들어 재사용합니다. 실패하면 예전 방식으로 만듭니다.
 - `ALWAYS_UNLOCKED`: 잠금화면 때문에 액티비티가 stop되지 않습니다.
 - `OWN_FOCUS`(14+): 폰 화면을 만져도 이 디스플레이의 포커스를 빼앗기지 않습니다.
 
@@ -118,7 +118,7 @@ keyPassword=...
 [tools/run-dhu.ps1](tools/run-dhu.ps1)은 APK를 설치하고, adb 포워딩을 건 다음, 800x480 터치 DHU([tools/dhu-800x480.ini](tools/dhu-800x480.ini))를 띄웁니다.
 
 다른 화면 설정도 있습니다. DHU를 직접 띄울 때 `-c`로 넘기세요.
-- [tools/dhu-1920x720.ini](tools/dhu-1920x720.ini): 와이드 화면, 음악 카드가 옆에 붙는 분할 화면 확인용
+- [tools/dhu-1280x480.ini](tools/dhu-1280x480.ini), [tools/dhu-1920x720.ini](tools/dhu-1920x720.ini): 와이드 화면, 음악 카드가 옆에 붙는 분할 화면 확인용 (DHU 여백 키는 `marginheight`/`marginwidth`)
 - [tools/dhu-portrait.ini](tools/dhu-portrait.ini): 720x1280 세로 화면, 방향 토글 확인용
 
 폰 준비(최초 1회): USB 디버깅 허용 → Android Auto 설정에서 버전을 10번 탭해 개발자 설정 켜기 → "알 수 없는 출처" 켜기 → 메뉴(⋮)에서 **헤드 유닛 서버 시작**
