@@ -37,7 +37,7 @@ if (-not $devices) { throw '연결된 폰이 없습니다 (adb devices 확인, U
 
 if ($Install) {
     $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
-    & $adb install -r $apk
+    & $adb install -r --user 0 $apk  # --user 0: 듀얼 메신저 사용자에는 안 깔리게
     if ($LASTEXITCODE -ne 0) { throw 'install failed' }
 }
 
